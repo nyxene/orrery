@@ -1,7 +1,7 @@
 ---
 rule: a suite proves only the conditions it actually had — run the gates where nobody works, and on what production actually hands them
 scope: craft
-evidence: "two incidents, merged. A guard's delete check resolved its target against the filesystem; the directory it named always exists on a machine that has run the tool, so the corpus was green in every pre-commit run and red the first time it executed in a clean environment — after shipping in two releases. Separately, a tool's suite ran fifteen cases against manifests of two to four entries and the same command died on the real fifty-entry one, leaving the tool's primary phase non-functional while every gate reported green. A third, later: the same suites moved onto a different Linux runner and went red twice against a tree whose local pre-commit hook and whose previous CI had both been green. The runner executed as root, so probes that prove a refusal by making a path unreadable could not fire; and a comparison consumed input pinned to byte collation while itself collating on the ambient locale. The second had been latent for months in the program that decides which files ship, invisible because both machines it had ever run on happened to agree"
+evidence: "three incidents: a guard green on every developer's machine and red in a clean environment, after two releases; a suite of small fixtures green while the real fifty-entry input killed the command; suites red on a new runner that ran as root and collated on its own locale"
 ---
 
 A suite is evidence about the conditions it ran under and about no others. Two
@@ -62,6 +62,24 @@ fails against the unfixed code before trusting it. Where the real scale is
 unknown, use the largest instance the system has actually seen. A cheap tell
 during review: if every fixture in a suite fits on one screen, the suite has
 never exercised size.
+
+**The incidents:**
+
+- **The machine.** A guard's delete check resolved its target against the
+  filesystem, and the directory it named always exists on a machine that has
+  run the tool. The corpus was green in every pre-commit run and red the first
+  time it executed in a clean environment — after shipping in two releases.
+- **The size.** A tool's suite ran fifteen cases against manifests of two to
+  four entries, and the same command died on the real fifty-entry one, leaving
+  the tool's primary phase non-functional while every gate reported green.
+- **The process, later.** The same suites moved onto a different Linux runner
+  and went red twice against a tree whose local pre-commit hook and whose
+  previous CI had both been green. The runner executed as root, so probes that
+  prove a refusal by making a path unreadable could not fire; and a comparison
+  consumed input pinned to byte collation while itself collating on the ambient
+  locale. The second had been latent for months in the program that decides
+  which files ship, invisible because both machines it had ever run on happened
+  to agree.
 
 **Related:** the `verify` skill's fifth condition — *reading the real thing* —
 is the principle; this is the runbook for the two conditions that go unwritten

@@ -56,6 +56,17 @@ accepts "but the same number after a space is"    "fix" "the selector div #99004
 refuses "a body of shell metacharacters is data" "fix" '$(touch /tmp/pwned); `id`; rm -rf .'
 accepts "and the same body with a number passes" "fix" '$(id) — Closes #99001'
 
+# A body naming its issue first, longer than a pipe holds. Piped into
+# `grep -q`, the match ended the read while the writer still had bytes to
+# write, the writer died of a broken pipe, and under pipefail that read as
+# "names no issue" every time. GitHub's own limit, 65,536 characters, already
+# crosses the 64 KiB a pipe holds once the title is added — by four bytes,
+# too thin a margin for a case that must stay red on the old code, so this
+# one carries 70,000. Seen on CI in a test suite of the same shape.
+long="Closes #99002
+$(head -c 70000 /dev/zero | tr '\0' 'x')"
+accepts "a body longer than a pipe holds that names its issue passes" "fix" "$long"
+
 printf '\n%s cases, %s failing\n' "$((pass + fail))" "$fail"
 if [ "$fail" -gt 0 ]; then
   printf 'failed: %s\n' "${fail_names[*]}"

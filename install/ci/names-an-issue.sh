@@ -22,7 +22,7 @@ body="${2-}"
 # `#12` must not match inside `abc#12` or `v1#12`: a bare word ending in a hash
 # number is a code fragment, not a reference. Leading `(^|[^A-Za-z0-9_])` is the
 # whole of that, and ERE only — see the `grep -P` half of the note above.
-if printf '%s\n%s' "$title" "$body" | grep -qE '(^|[^A-Za-z0-9_])#[0-9]+'; then
+if <<<"$(printf '%s\n%s' "$title" "$body")" grep -qE '(^|[^A-Za-z0-9_])#[0-9]+'; then
   echo "ok — this pull request names an issue"
   exit 0
 fi

@@ -5,10 +5,12 @@
 #
 #   .orrery/config.json   committed; every setting the project declares
 #   .orrery/local/        per machine, never committed; written only by hooks
-#   .orrery/work/<work>/  what a piece of work generates; committed by default
+#   .orrery/work/<work>/  what a piece of work generates; kept out of git unless
+#                         the project commits its records (orrery_records_committed)
 #
 # Orrery keeps nothing of its own in a folder that is not its own, and never
-# edits the user's `.gitignore` — `local/` carries its own.
+# edits the user's `.gitignore` — `local/` carries its own, and `work/` is
+# ignored through the repository's `info/exclude`.
 #
 # Two roots, on purpose. `config.json` and `work/` are read from the toplevel of
 # the tree the session stands in, so a branch that changes the config is
@@ -154,12 +156,28 @@ orrery_config_problem() {
 # on the main checkout the branch. No date: a record written one day would not
 # be found under the next day's name. `/` in a branch name would make a nested
 # directory, so it is replaced.
+#
+# One exception, narrow on purpose: a worktree the harness made for an isolated
+# agent is `agent-<id>` on branch `worktree-agent-<id>`, and an agent that then
+# creates its own task branch there works for that task. So in a linked tree
+# named `agent-*` whose HEAD is a branch other than `worktree-<its name>`, the
+# work is that branch — its progress, its record and the PR gate's lookup all
+# land under the task, not under an `agent-*` work nobody closes. Every other
+# tree keeps its directory name: an owner's `<name>` on `worktree-<name>`, an
+# `agent-*` still on its harness branch, and one with a detached HEAD.
 orrery_work() {
   local top main branch
   top="$(orrery_toplevel "${1:-.}")"; main="$(orrery_main "${1:-.}")"
   [ -n "$top" ] || return 0
   if [ "$top" != "$main" ]; then
-    printf '%s' "$(basename "$top")"
+    branch=""
+    case "${top##*/}" in
+      agent-*) branch="$(git -C "$top" symbolic-ref --short -q HEAD 2>/dev/null || :)" ;;
+    esac
+    case "$branch" in
+      ""|"worktree-${top##*/}") printf '%s' "$(basename "$top")" ;;
+      *) printf '%s' "${branch//\//-}" ;;
+    esac
   else
     branch="$(git -C "$top" symbolic-ref --short -q HEAD 2>/dev/null || printf detached)"
     printf '%s' "${branch//\//-}"
@@ -262,4 +280,132 @@ orrery_work_archive() {
     mkdir -p "$dst" && cp -R "$top/.orrery/work/$n/." "$dst/" 2>/dev/null || true
   done
   return 0
+}
+
+# orrery_records_committed [dir] — whether this project keeps its work records
+# in git. `"records": "committed"` says yes and `"local"` says no. Undeclared,
+# or declared as anything else, the repository's own history answers: yes only
+# where it already tracks a file under `.orrery/work/` — in this tree or in the
+# main checkout, so a worktree on an orphan branch does not answer for the
+# clone — because a project that commits its records chose that before the
+# setting existed, and an update must take nothing from it.
+orrery_records_committed() {
+  local top main
+  case "$(orrery_config records "" "${1:-.}")" in committed) return 0 ;; local) return 1 ;; esac
+  top="$(orrery_toplevel "${1:-.}")"; main="$(orrery_main "${1:-.}")"
+  [ -n "$top" ] || return 1
+  [ -n "$(git -C "$top" ls-files -- .orrery/work 2>/dev/null | head -1)" ] \
+    || { [ "$main" != "$top" ] && [ -n "$(git -C "$main" ls-files -- .orrery/work 2>/dev/null | head -1)" ]; }
+}
+
+# orrery_records_ignore [dir] — keep git's view of the records in step with the
+# project's answer, through one line Orrery owns: `/.orrery/work/` in the
+# repository's own `info/exclude`, which no commit carries and every worktree
+# reads. Never the project's `.gitignore`.
+#
+#   not committed   the line is appended, once; nothing where something ignores
+#                   the records already
+#   committed       that line is removed: a project that was local and then
+#                   declared `"records": "committed"` would otherwise have
+#                   `git add` refuse the records it was just told to commit.
+#
+# What is removed is every line whose bytes are exactly `/.orrery/work/`. Every
+# other line is kept byte for byte and in order — comments, blank lines, trailing
+# ones too, and the same rule spelled any other way: with a carriage return,
+# with spaces, without the leading slash. One thing changes besides: a last line
+# that had no newline gains one. The result is written beside the file and
+# renamed over it, never truncated in place, and only when it holds exactly the
+# original's lines less the ones removed; a count that does not agree — a grep
+# that printed nothing for a file with a NUL byte in it did this once — or a file
+# that is not writable leaves everything as it was.
+#
+# The file is the clone's and the answer is the tree's, so trees can disagree —
+# one worktree declares `committed` on an unmerged branch, or force-adds its
+# first record, while the others are still local. Then the line follows the tree
+# that touched its records last: written from a local one, removed from a
+# committing one. A record already tracked stays tracked either way; a new one
+# in the committing tree needs `git add -f` until that tree writes a record
+# again. So no caller reports from the setting alone: `orrery_records_ignored`
+# reads what git does. The disagreement ends when the branch merges.
+#
+# Silent and always 0: a sandboxed session may not reach that file, and the hook
+# that runs after the write, outside the sandbox, calls this too.
+orrery_records_ignore() {
+  local top ex tmp total ours
+  top="$(orrery_toplevel "${1:-.}")"; [ -n "$top" ] || return 0
+  ex="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/info/exclude"
+  if orrery_records_committed "$top"; then
+    # `-a`: one NUL byte makes grep call the file binary and print no line of it.
+    [ -w "$ex" ] && grep -aqxF '/.orrery/work/' "$ex" 2>/dev/null || return 0
+    total="$(wc -l < "$ex" 2>/dev/null | tr -d ' ')"
+    [ -z "$(tail -c 1 "$ex" 2>/dev/null)" ] || total=$((total + 1))
+    ours="$(grep -acxF '/.orrery/work/' "$ex" 2>/dev/null)" || true
+    tmp="$ex.orrery-$$"
+    { grep -avxF '/.orrery/work/' "$ex" || true; } 2>/dev/null > "$tmp" || return 0
+    if [ "$(wc -l < "$tmp" 2>/dev/null | tr -d ' ')" = "$((total - ours))" ]; then
+      mv -f "$tmp" "$ex" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+    else
+      rm -f "$tmp" 2>/dev/null || true
+    fi
+    return 0
+  fi
+  ! orrery_records_ignored "$top" || return 0
+  mkdir -p "$(dirname "$ex")" 2>/dev/null || return 0
+  # A last line with no newline would swallow the one appended after it.
+  { [ ! -s "$ex" ] || [ -z "$(tail -c 1 "$ex" 2>/dev/null)" ] || echo; printf '/.orrery/work/\n'; } 2>/dev/null >> "$ex" || true
+  return 0
+}
+
+# orrery_records_ignored [dir] — whether git ignores a record written in the tree
+# $1 stands in, by any rule: Orrery's line, the project's `.gitignore`, a global
+# excludes file. What git does, not what the settings say.
+orrery_records_ignored() {
+  git -C "${1:-.}" check-ignore -q .orrery/work/x 2>/dev/null
+}
+
+# orrery_guards_strict [dir] — whether the guards may refuse a call made in $1.
+# They refuse only where the project asked for it: `"guards": "strict"` in its
+# settings. Anywhere else they pass every call through and say nothing: a tool
+# that stops ordinary work is uninstalled, and then it guards nothing.
+# `ORRERY_GUARDS` (strict or off) overrides every file, for a suite and for one
+# shell.
+#
+# Two trees, and strict if either says so: the one $1 stands in, and the one the
+# session was launched in, `CLAUDE_PROJECT_DIR`. A call's directory alone would
+# let a strict project's session step out of the setting — into a nested
+# repository with no settings, a worktree on a branch older than the line, or an
+# added directory — and every guard would pass the call. Decided here, so no
+# caller has a reading of its own.
+orrery_guards_strict() {
+  case "${ORRERY_GUARDS:-}" in strict) return 0 ;; off) return 1 ;; esac
+  orrery_guards_strict_in "${1:-.}" && return 0
+  [ -n "${CLAUDE_PROJECT_DIR:-}" ] && [ -d "$CLAUDE_PROJECT_DIR" ] && orrery_guards_strict_in "$CLAUDE_PROJECT_DIR"
+}
+
+# orrery_guards_strict_in <dir> — the settings of the one tree $1 stands in: no
+# override and no second tree. Callers ask orrery_guards_strict.
+#
+# Two readings, and strict if either says so. The settings as every other
+# caller reads them — jq, the committed file and this machine's merged — are
+# trusted for "not strict" only where each of the two files is absent or exactly
+# one JSON object. Wherever that reading is unavailable or would see `{}` — no
+# jq, no repository, a file that does not parse — both files are found by path
+# and read by grep, so strict fails closed instead of going quiet, whichever
+# file declared it. The grep reading keeps the merge's order — a committed file
+# that names `guards` at all answers, and the local one is asked only where it
+# does not — and is cruder: the key and its value on one line and at any depth,
+# and outside a repository only the settings beside the directory it was given.
+orrery_guards_strict_in() {
+  local d="${1:-.}" f l re='"guards"[[:space:]]*:[[:space:]]*"strict"'
+  f="$(orrery_config_file "$d")"; l="$(orrery_config_local_file "$d")"
+  if command -v jq >/dev/null 2>&1 && [ -n "$f" ]; then
+    [ "$(orrery_config guards off "$d")" != strict ] || return 0
+    if { [ ! -f "$f" ] || orrery_config_valid "$f"; } && { [ ! -f "$l" ] || orrery_config_valid "$l"; }; then return 1; fi
+  fi
+  [ -n "$f" ] || { f="$d/.orrery/config.json"; l="$d/.orrery/local/config.json"; }
+  if [ -f "$f" ]; then
+    ! grep -Eq "$re" "$f" || return 0
+    ! grep -Eq '"guards"[[:space:]]*:' "$f" || return 1
+  fi
+  [ -f "$l" ] && grep -Eq "$re" "$l"
 }

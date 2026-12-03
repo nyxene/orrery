@@ -2,8 +2,8 @@
 
 A plan is not a document beside the work. It is the work's **item**:
 `.orrery/work/<work>/item.md`, in the work's own tree, beside its handoff and
-its record. `frame` may already have written its Goal and Out of scope;
-`plan` drafts into it and keeps both; `build` reads it. Nothing else is a
+its record. `frame` may already have written its Goal, Out of scope and Assumptions;
+`plan` drafts into it and keeps all three; `build` reads it. Nothing else is a
 plan's home — not a folder of the project's, not a tracker. Where a tracker
 adapter is configured, what it mirrors of the item is the adapter's business, never a skill's.
 
@@ -26,6 +26,8 @@ body is not.
 
 Route: inline | pair | consensus. Mode: standard | DELIBERATE. Attempt: <n>
 Parent: <feature>                      (a task of a feature only)
+Depends on: <work>, <work>             (a task of a feature only)
+Touches: <path or area>, ...           (a task of a feature only)
 
 ## Goal                  one sentence the owner agreed to, or marked Not agreed
 ## Out of scope          what this work will not touch, and where it went
@@ -80,23 +82,38 @@ One work is one branch, landed as one pull request where the code host has
 one. A feature larger than that is planned in one work named after the
 feature, which writes:
 
-- `.orrery/work/<feature>/item.md` — the feature's goal, scope and decisions;
+- `.orrery/work/<feature>/item.md` — the feature's goal, scope and decisions,
+  and its tasks in order: first the one that proves the approach, the task
+  planning chose to resolve the largest uncertainty;
 - one `.orrery/work/<task>/item.md` per task, **self-contained**: its goal, the
   decisions it rests on copied in rather than referenced, its criteria and
-  checks, and `Parent: <feature>` as provenance only.
+  checks, and `Parent: <feature>` as provenance only. `Depends on:` names the
+  works that must merge first, comma-separated; anything there that is not a
+  work name is an act of the owner's — a ruling, a command — and holds the
+  task until it is recorded as given. `Touches:` names the paths or areas the
+  task changes, which is how `build` tells which tasks may run at once.
 
 The planning work ends at its own landing — `auditor`, record — and builds
 no task. Each task's work is then created with exactly the task's name, so its
 record lands beside its item.
 
-**Where the project ignores `.orrery/work/`**, items are in no branch, and the
-planning work cannot hand them to later ones. There a feature is planned one
-task at a time: each task's work plans and builds its own item.
+The first task merges before any other of the feature starts. A task that
+depends on another waits for it to merge — or, where that is research, to close
+with its answer. What a task depends on is what its line names; its place in
+the list is not a dependency.
 
-Where records are tracked, when the last task merges, its work writes the feature's record, summed from
+**Where records are kept out of git — the default**, items are in no branch, and
+the planning work cannot hand them to later ones. There each task's work plans
+and builds its own item; tasks may still run at once, in the order `build` states.
+
+Where `build` runs a feature's tasks at once, its planning keeps the task
+items in the lead's tree whether or not records are committed, and the lead
+hands each one to its agent in the brief.
+
+Where the project commits its records (`"records": "committed"`), when the last task merges, its work writes the feature's record, summed from
 its children's records, with `record.sh write --body-file <path> --work
 <feature>`. That replaces the planning work's record at
 `<feature>/retrospective.md`, so it counts the planning work's measured stages
 as one of its children — read them before writing, and never count the summed
-record itself. Where records are ignored there is no planning work and no
+record itself. Where records are kept out of git there is no planning work and no
 parent record: each task's record is the whole account of its part.

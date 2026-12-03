@@ -64,6 +64,11 @@ record="$PROJECT/.orrery/deny-declined.json"
 # shellcheck source=hooks/orrery-config.sh
 . "$(dirname "$0")/orrery-config.sh"
 
+# At session start this speaks only where the project asked for the strict mode
+# (orrery_guards_strict). The list is a default the project may take or leave;
+# `--report`, and the doctor that calls it, still answer when asked.
+if [ "$mode" = hook ] && ! orrery_guards_strict "$PROJECT"; then exit 0; fi
+
 # A loader cannot deny, so it says so instead — the shape `canon-loader.sh:17-24`
 # and `rules-loader.sh:32-40` already use. Fixed strings: without jq there is
 # nothing to escape JSON with.

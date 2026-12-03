@@ -13,8 +13,11 @@
 # What loads is the rule sentence and what it cost, not the file. A whole scope
 # is 2-4x the size of CANON.md and would be paid on every session that edits a
 # file; the frontmatter is a few hundred words and carries the part that makes a
-# rule evidence rather than preference. The full text is one Read away, and the
-# path is given so that Read is obvious.
+# rule evidence rather than preference. The header says once where the full text
+# is — the plugin's own directory for the scope, as an absolute path, because a
+# path relative to the plugin names nothing in the project the session runs in —
+# and each line ends with its file's name. It states the place and does not tell
+# the session to go and read it.
 #
 # Once per scope per session. This fires before every tool call, so re-emitting
 # would bury the session in its own rules within a dozen calls.
@@ -23,10 +26,34 @@
 # matter is that project's, not this library's — `rules/` holds only what is true
 # of any project it installs into.
 set -euo pipefail
+# A loader cannot deny, and a hook that exits 2 refuses the call it ran before.
+# So no failure below ends this with a blocking status: it exits 0. A signal
+# still ends it with the signal's status.
+#
+# `taken` is the scope marker this call created, until its rules have reached
+# the session. A call that dies holding it gives it back, so the next call tries
+# again — once: the first failure leaves `<marker>.failed`, and a second keeps
+# the marker and stays quiet, so a failure that will not go away is not retried
+# before every call of the session — and says so once, in a fixed string that
+# needs no jq. Only the call that created a marker ever removes it.
+taken=""
+give_back() {
+  [ -n "$taken" ] || return 0
+  if ( set -C; : > "$taken.failed" ) 2>/dev/null; then
+    rm -f "$taken"
+  else
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"WARNING: the rules of a scope this session entered failed to load twice and will not be tried again in this session, so they will not reach you as you work."}}\n'
+  fi
+  taken=""
+}
+trap 'give_back; exit 0' EXIT
 
 input="$(cat)"
 
+# The root is printed, so it is made absolute first — the fallback is a path
+# relative to this script, which names nothing from the session's directory.
 root="${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}"
+root="$(CDPATH='' cd -- "$root" 2>/dev/null && pwd -P)" || root="${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}"
 # shellcheck source=hooks/orrery-config.sh
 . "$(dirname "$0")/orrery-config.sh"
 # The tree the call runs in, from the harness; the launch directory when the
@@ -35,12 +62,14 @@ cwd="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="${CLAUDE_PROJECT_DIR:-$PWD}"
 
 # A loader cannot deny. Without jq it says so once, then stays quiet rather than
-# repeating itself before every tool call for the rest of the session.
+# repeating itself before every tool call for the rest of the session. The
+# message is a fixed string and names no path: nothing here can escape one into
+# JSON.
 if ! command -v jq >/dev/null 2>&1; then
   marker="$(orrery_marker rules-nojq "$cwd")"
-  [ -e "$marker" ] && exit 0
-  mkdir -p "$(dirname "$marker")" && : > "$marker"
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"WARNING: the rules loader needs jq and cannot find it, so the rules earned in this project will not reach you as you work. Read rules/ directly before relying on convention, and install jq."}}\n'
+  mkdir -p "$(dirname "$marker")" 2>/dev/null || exit 0
+  ( set -C; : > "$marker" ) 2>/dev/null || exit 0
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"WARNING: the rules loader needs jq and cannot find it, so the rules earned in this project will not reach you as you work until jq is installed."}}\n'
   exit 0
 fi
 
@@ -81,10 +110,25 @@ esac
 plugin_dir="$root/rules/$scope"
 local_dir="${CLAUDE_PROJECT_DIR:-$PWD}/.claude/rules/$scope"
 [ -d "$plugin_dir" ] || [ -d "$local_dir" ] || exit 0
+# Where the header says the full text is: the plugin's directory when there is
+# one. A local rule's line carries its own path from the project's root, so with
+# no plugin directory the header names none. A directory goes into the session's
+# context, so one whose path holds a control character is not printed at all: a
+# newline in it would end the sentence and start a line that reads as a rule
+# nobody filed.
+shown() { case "$1" in *[[:cntrl:]]*) return 1 ;; esac; }
+where="each line's file"
+if [ -d "$plugin_dir" ] && shown "$plugin_dir"; then
+  where="$where, in $plugin_dir/ unless it gives a path"
+fi
 
+# Taken atomically: of several calls made side by side exactly one creates the
+# marker, and the others leave quietly. Testing for it and then writing it let
+# each of them emit the scope.
 marker="$(orrery_marker "rules-$session-$scope" "$cwd")"
-[ -e "$marker" ] && exit 0
-mkdir -p "$(dirname "$marker")" && : > "$marker"
+mkdir -p "$(dirname "$marker")" 2>/dev/null || exit 0
+( set -C; : > "$marker" ) 2>/dev/null || exit 0
+taken="$marker"
 
 # `rule:` is the one-sentence form of the rule; `evidence:` (or a local rule's
 # `cost:`) is what filing it was paid for. Single-line frontmatter values;
@@ -93,34 +137,48 @@ mkdir -p "$(dirname "$marker")" && : > "$marker"
 # that tracker — telling a project with no tracker that every merge needs an issue
 # asks the impossible.
 tracker="$(orrery_tracker "$cwd")"
-body="$(
-  for dir in "$plugin_dir" "$local_dir"; do
-    [ -d "$dir" ] || continue
-    if [ "$dir" = "$plugin_dir" ]; then label="rules/$scope"; else label=".claude/rules/$scope (this project)"; fi
-    for f in "$dir"/*.md; do
-      [ -e "$f" ] || continue
-      awk -v path="$label/$(basename "$f")" -v tracker="$tracker" '
+
+# Bytes, not characters: under a UTF-8 locale one invalid byte in a rule file
+# kills awk, and with it went the whole scope and the call. In the C locale
+# every byte passes through, valid multibyte text included — so the no-break
+# space a UTF-8 `[[:space:]]` used to strip after the key is named by its bytes.
+# A file awk cannot read at all is counted, said so below, and its neighbours
+# load; a link that points nowhere is such a file, so it is not passed over.
+# `host` is set by a rule of the project's own that was emitted, which is what
+# the crowding warning asks about.
+body="" n=0 skipped=0 host=""
+for dir in "$plugin_dir" "$local_dir"; do
+  [ -d "$dir" ] || continue
+  if [ "$dir" = "$plugin_dir" ]; then label="" note=""; else label=".claude/rules/$scope/" note=" (this project)"; fi
+  for f in "$dir"/*.md; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    if one="$(LC_ALL=C awk -v path="$label$(basename "$f")$note" -v tracker="$tracker" '
+        function val(s) { sub(/^[a-z]+:([[:space:]]|\302\240)*/, "", s); gsub(/^"|"$/, "", s); return s }
         /^---$/ { fm++; if (fm == 2) exit; next }
-        fm == 1 && /^tracker:/  { sub(/^tracker:[[:space:]]*/, ""); gsub(/^"|"$/, ""); skip = ($0 != tracker) }
-        fm == 1 && /^rule:/     { sub(/^rule:[[:space:]]*/, ""); gsub(/^"|"$/, ""); r = $0 }
-        fm == 1 && /^evidence:/ { sub(/^evidence:[[:space:]]*/, ""); gsub(/^"|"$/, ""); e = $0 }
-        fm == 1 && /^cost:/     { sub(/^cost:[[:space:]]*/, ""); gsub(/^"|"$/, ""); c = $0 }
+        fm == 1 && /^tracker:/  { skip = (val($0) != tracker) }
+        fm == 1 && /^rule:/     { r = val($0) }
+        fm == 1 && /^evidence:/ { e = val($0) }
+        fm == 1 && /^cost:/     { c = val($0) }
         END {
           # Not `next`: it is illegal in an END block, and awk exits 2 rather
-          # than skipping the file. `set -e` then takes the whole loader down,
-          # so one rule missing its `rule:` line silently emptied the entire
-          # scope — every other rule in it included, from both directories.
+          # than skipping the file — which once emptied the entire scope, from
+          # both directories, over one rule missing its `rule:` line.
           if (r != "" && !skip) {
             ev = (e != "" ? e : (c != "" ? c : "not recorded"))
             printf "- %s\n  evidence: %s · %s\n", r, ev, path
           }
         }
-      ' "$f"
-    done
+      ' "$f" 2>/dev/null)"; then
+      [ -z "$one" ] || { body="$body$one"$'\n'; n=$((n + 1)); [ -z "$note" ] || host=1; }
+    else
+      skipped=$((skipped + 1))
+    fi
   done
-)"
+done
+body="${body%$'\n'}"
 
-[ -z "$body" ] && exit 0
+# Nothing to load and nothing unreadable is an answer: the marker stays.
+[ -n "$body" ] || [ "$skipped" -gt 0 ] || { taken=""; exit 0; }
 
 # A rule layer only ever grows: every incident files one and nothing retires
 # one. Past a certain size the layer stops being read, which costs more than any
@@ -134,19 +192,38 @@ body="$(
 #
 # It warns and never blocks. A crowded scope is a maintenance signal, not a
 # reason to refuse the call somebody is making right now.
+#
+# The directory it names is the one its reader can prune. The rules the plugin
+# ships are under the limit on their own and an update overwrites them, so where
+# the project has rules of its own for the scope, those are what crowd it and
+# theirs is the directory named. Only a scope crowded by shipped rules alone
+# names the plugin's.
+if [ -n "$host" ]; then
+  prune="$local_dir" own=" The rules the plugin ships are not this project's to delete."
+else
+  prune="$plugin_dir" own=""
+fi
+if shown "$prune"; then prune="\`$prune/\`"; else prune="this scope's directory"; fi
 crowded=""
-n=$(printf '%s\n' "$body" | grep -c '^- ')
 [ "$n" -le 10 ] || crowded="
 
-**This scope is crowded — $n rules, and a layer nobody finishes reading is worse than no layer.** Run \`sharpen\`'s prune pass on \`rules/$scope/\`: each rule is kept, merged into a neighbour, absorbed into a gate that can enforce it, or retired because its incident cannot recur. Retirement is deletion, not an archive."
+**This scope is crowded — $n rules, and a layer nobody finishes reading is worse than no layer.** Run \`sharpen\`'s prune pass on $prune: each rule is kept, merged into a neighbour, absorbed into a gate that can enforce it, or retired because its incident cannot recur. Retirement is deletion, not an archive.$own"
+# A file that could not be read is said, by count: dropped in silence, its rule
+# is simply missing and nothing tells the session so.
+[ "$skipped" -eq 0 ] || crowded="$crowded
 
-jq -n --arg s "$scope" --arg b "$body" --arg c "$crowded" '{
+**Rule files of this scope that could not be read, and so are not listed: $skipped.**"
+# With no rule above it, the note follows the header's own blank line.
+nl=$'\n'; [ -n "$body" ] || crowded="${crowded#"$nl$nl"}"
+
+# The rules reach jq on its input and not as an argument: an argument has a size
+# limit, and a scope past it failed with "Argument list too long" on every call.
+printf '%s' "$body" | jq -Rs --arg s "$scope" --arg w "$where" --arg c "$crowded" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
     additionalContext: (
-      "Rules earned in this project for `" + $s + "`, loaded because this call enters that scope.\n\n"
-      + "Each was filed after it cost something real, and the cost is what makes it evidence rather than preference — a rule you disagree with is a rule whose incident you have not read. The full text of any of them, including what happened and how to apply it, is in the file named.\n\n"
-      + $b + $c
+      "Rules earned for `" + $s + "`, which this call enters — a rule you disagree with is a rule whose incident you have not read; full text: " + $w + ".\n\n"
+      + . + $c
     )
   }
-}'
+}' && taken=""

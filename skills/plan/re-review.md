@@ -27,10 +27,25 @@ A non-APPROVE verdict revises the plan. It does not restart the pass.
 - A rejection the architect **accepts** ends it. It says so in one line and the
   iteration closes.
 
-**Two iterations, then stop** — and the count belongs to the work rather than to
+**Two iterations, then go on** — and the count belongs to the work rather than to
 the document. If the critic still withholds APPROVE after two, the defect is in
-the brief rather than the plan. Present the best version, name what the critic
-will not pass, and hand it to the owner.
+the brief rather than the plan, and a third round will not find it.
+
+- **A REVISE at the cap goes on** with the best version: what the critic
+  withholds is written into the item's *Consequences and follow-ups* and handed
+  to the auditor with the plan.
+- **A REJECT does not go on.** It says the approach itself is wrong
+  (`agents/critic.md`), and no audit can pass a wrong approach. The session
+  takes the plan to a spike, or takes the critic's alternative itself as the
+  next attempt when `Attempt:` still allows one. The spike's result is the next
+  ruling: if it shows the approach works, the build goes on; if the approach is
+  still wrong and no attempt is left, that goes to the owner in one line — the
+  one case beyond those below.
+
+Either way it goes to the owner only when what the critic will not pass is a
+choice the canon makes theirs — product, audience, price or licence (§6),
+consent or scope (§1) — or a step that is destructive or irreversible, or when
+the Goal is not agreed.
 
 Five plans for one task, each of them inside the two-iteration cap, is how ten
 checker rounds produced no code. Every round

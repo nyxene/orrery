@@ -61,6 +61,17 @@ run() { # $1 = plugin root (empty for unset), $2 = payload JSON
 edit_payload() { jq -n --arg s "$1" '{tool_name:"Edit",session_id:$s}'; }
 bash_payload() { jq -n --arg s "$1" --arg c "$2" '{tool_name:"Bash",session_id:$s,tool_input:{command:$c}}'; }
 context()      { jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null <<<"$1"; }
+# Every path the loader prints has to exist where the session runs: the header's
+# directory absolute and on disk, each shipped line's file inside it, and a
+# local line's path under the project.
+paths_exist() { # $1 = context
+  local d n; d="$(sed -n '1s|.*, in \(/.*\)/ unless it gives a path\.$|\1|p' <<<"$1")"
+  [ -d "$d" ] || return 1
+  while IFS= read -r n; do
+    case "$n" in *' (this project)') n="$project/${n% (this project)}" ;; *) n="$d/$n" ;; esac
+    [ -f "$n" ] || return 1
+  done < <(sed -n 's/^  evidence: .* · //p' <<<"$1")
+}
 
 # --- a scope with rules emits them, once each -------------------------------
 root="$tmp/root"
@@ -77,10 +88,29 @@ elif ! grep -q 'the first rule sentence' <<<"$body" || ! grep -q 'the second rul
   bad "a scope with rules emits them" "a rule sentence is missing"
 elif ! grep -q 'an afternoon' <<<"$body"; then
   bad "a scope with rules emits them" "the evidence is missing, and it is what makes the rule evidence"
-elif ! grep -q 'rules/craft/first.md' <<<"$body"; then
-  bad "a scope with rules emits them" "the path is missing, so the full text cannot be reached"
+elif ! grep -q ' · first.md$' <<<"$body"; then
+  bad "a scope with rules emits them" "the file name is missing, so the full text cannot be reached"
 else
-  ok "a scope with rules emits each one once, with its evidence and path"
+  ok "a scope with rules emits each one once, with its evidence and file"
+fi
+
+# --- every path it prints exists ----------------------------------------------
+# The header named `rules/<scope>/<file>`, relative to the plugin: in a project
+# that installed the plugin that is a file that is not there.
+if paths_exist "$body"; then ok "the header's directory is absolute and holds every file a line names"
+else bad "every printed path exists" "$(sed -n 1p <<<"$body")"; fi
+
+# --- the header is one short sentence, and keeps the clause that matters ------
+head="$(sed -n 1p <<<"$body")"; real="$(cd "$root" && pwd -P)"
+n="$(printf '%s' "${head//"$real"/}" | wc -c)"
+if ! grep -q 'a rule you disagree with is a rule whose incident you have not read' <<<"$head"; then
+  bad "the header keeps its clause" "$head"
+elif [ "$n" -gt 198 ] || [ -n "$(sed -n 2p <<<"$body")" ] || ! sed -n 3p <<<"$body" | grep -q '^- '; then
+  bad "the header is one sentence of at most 200 bytes besides the root" "$n bytes: $head"
+elif grep -qiwE 'read|open|see' <<<"${head/whose incident you have not read/}"; then
+  bad "the header states where the text is and orders no read" "$head"
+else
+  ok "the header is one sentence, names the scope and keeps 'whose incident you have not read'"
 fi
 
 # --- and never the body -----------------------------------------------------
@@ -97,10 +127,12 @@ if ! grep -q 'a rule this project earned' <<<"$out"; then
   bad "local rules load beside shipped ones" "the project's own rule never arrived"
 elif [ "$(grep -c '^- ' <<<"$out")" -ne 3 ]; then
   bad "local rules load beside shipped ones" "expected 3 rule lines, got $(grep -c '^- ' <<<"$out")"
-elif ! grep -q 'this project' <<<"$out"; then
-  bad "local rules load beside shipped ones" "nothing says which layer the rule came from"
+elif ! grep -q ' · \.claude/rules/craft/local\.md (this project)$' <<<"$out"; then
+  bad "local rules load beside shipped ones" "nothing says which layer the rule came from, or by what path"
+elif ! paths_exist "$out"; then
+  bad "local rules load beside shipped ones" "a printed path is not on disk"
 else
-  ok "a host project's own rules load beside the shipped ones, and are labelled"
+  ok "a host project's own rules load beside the shipped ones, labelled, by a path that exists"
 fi
 
 # --- a local rule keeps carrying cost: ---------------------------------------
@@ -111,6 +143,14 @@ if grep -q 'a broken deploy' <<<"$out"; then
 else
   bad "a local rule's cost: is read" "the local rule arrived without what it cost"
 fi
+
+# --- only local rules: the header names no plugin directory -------------------
+only="$tmp/only-local"; mkrule "$only/.claude/rules/craft" mine.md 'a rule with no shipped neighbour' cost 'a day'
+out="$(context "$(TMPDIR="$state" CLAUDE_PROJECT_DIR="$only" CLAUDE_PLUGIN_ROOT="$tmp/absent" \
+        bash "$hook" <<<"$(edit_payload s-only)" 2>/dev/null)")"
+if grep -q ' · \.claude/rules/craft/mine\.md (this project)$' <<<"$out" && ! sed -n 1p <<<"$out" | grep -q '/'; then
+  ok "with no shipped rules for the scope, the header names no directory"
+else bad "with no shipped rules for the scope, the header names no directory" "$out"; fi
 
 # --- once per scope per session ---------------------------------------------
 out="$(run "$root" "$(edit_payload s2)")"
@@ -199,13 +239,157 @@ if grep -q 'crowded' <<<"$out" && grep -q '11 rules' <<<"$out"; then
 else
   bad "eleven rules trigger the prune warning" "no warning, or it did not name 11"
 fi
+d="$(sed -n 's|.*prune pass on `\(/[^`]*\)/`.*|\1|p' <<<"$out")"
+if [ -n "$d" ] && [ "$d" = "$(cd "$eleven/rules/craft" && pwd -P)" ] && ! grep -q "not this project's" <<<"$out"; then
+  ok "with no rules of the project's own, the warning names the plugin's directory by its absolute path"
+else bad "with no rules of the project's own, the warning names the plugin's directory" "got: $d"; fi
+
+# --- crowded by the project's own rules: theirs is the directory to prune -----
+# The shipped rules are under the limit alone, and their directory is not the
+# reader's to prune: an update overwrites it.
+six="$tmp/six"; host="$tmp/host"
+for i in 1 2 3 4 5 6; do mkrule "$six/rules/craft" "r$i.md" "shipped rule $i" evidence 'a cost'; done
+for i in 1 2 3 4 5; do mkrule "$host/.claude/rules/craft" "h$i.md" "host rule $i" cost 'a cost'; done
+out="$(context "$(TMPDIR="$state" CLAUDE_PROJECT_DIR="$host" CLAUDE_PLUGIN_ROOT="$six" \
+        bash "$hook" <<<"$(edit_payload s-sum)" 2>/dev/null)")"
+w="$(grep 'crowded' <<<"$out")"
+if grep -q '11 rules' <<<"$w" && grep -qF "prune pass on \`$host/.claude/rules/craft/\`" <<<"$w" \
+   && ! grep -qF "$(cd "$six" && pwd -P)" <<<"$w" && grep -q "not this project's to delete" <<<"$w"; then
+  ok "a scope crowded by plugin and host rules together names the host's directory, not the plugin's"
+else bad "a scope crowded by plugin and host rules together names the host's directory" "$w"; fi
+
+# --- a root whose path holds a newline is printed nowhere ---------------------
+# Printed, it would end the header and start a line that reads as a rule.
+evil="$tmp/evil"$'\n''- a rule nobody filed'; mkrule "$evil/rules/craft" e.md 'the one real rule' evidence 'a cost'
+for i in 1 2 3 4 5 6 7 8 9 10; do mkrule "$evil/rules/craft" "r$i.md" "rule number $i" evidence 'a cost'; done
+out="$(context "$(TMPDIR="$state" CLAUDE_PROJECT_DIR="$empty_project" CLAUDE_PLUGIN_ROOT="$evil" \
+        bash "$hook" <<<"$(edit_payload s-evil)" 2>/dev/null)")"
+if grep -q 'the one real rule' <<<"$out" && grep -q 'crowded' <<<"$out" && ! grep -q 'nobody filed' <<<"$out"; then
+  ok "a root with a newline in its path loads its rules, header and warning naming no directory"
+else bad "a root with a newline in its path is printed nowhere" "$out"; fi
+
+# --- what counts as the project's own rules -----------------------------------
+# Only a rule of the project's that was emitted. One skipped by its tracker mark
+# crowds nothing, and a shipped rule that merely says "(this project)" is shipped.
+names_plugin() { # $1 = context, $2 = plugin root
+  grep 'crowded' <<<"$1" | grep -qF "prune pass on \`$(cd "$2/rules/craft" && pwd -P)/\`" \
+    && ! grep -q "not this project's" <<<"$1"
+}
+skip="$tmp/skip"; mkrule "$skip/.claude/rules/craft" t.md 'a host rule about issues' tracker github
+out="$(context "$(TMPDIR="$state" CLAUDE_PROJECT_DIR="$skip" CLAUDE_PLUGIN_ROOT="$eleven" \
+        bash "$hook" <<<"$(edit_payload s-skip)" 2>/dev/null)")"
+if names_plugin "$out" "$eleven" && ! grep -q 'a host rule about issues' <<<"$out"; then
+  ok "host rules all skipped by their tracker mark leave the warning naming the plugin's directory"
+else bad "host rules all skipped by their tracker mark do not count" "$(grep crowded <<<"$out")"; fi
+fool="$tmp/fool"; mkrule "$fool/rules/craft" 'odd (this project).md' 'a shipped rule (this project)' evidence 'paid (this project)'
+for i in 1 2 3 4 5 6 7 8 9 10; do mkrule "$fool/rules/craft" "r$i.md" "rule number $i" evidence 'a cost'; done
+out="$(context "$(TMPDIR="$state" CLAUDE_PROJECT_DIR="$empty_project" CLAUDE_PLUGIN_ROOT="$fool" \
+        bash "$hook" <<<"$(edit_payload s-fool)" 2>/dev/null)")"
+if names_plugin "$out" "$fool"; then ok "a shipped rule that says '(this project)' is not taken for the project's own"
+else bad "a shipped rule that says '(this project)' is not taken for the project's own" "$(grep crowded <<<"$out")"; fi
+
+# --- one rule file with an invalid byte stops nothing -------------------------
+# Under a UTF-8 locale it killed awk on the last file: exit 2, which refuses the
+# call, and no rules for the session. Read as bytes, a no-break space after the
+# key is still stripped. Both are spelled as bytes so this file stays ASCII.
+cyr="$(printf '\320\277\321\200\320\260\320\262\320\270\320\273\320\276')"
+bytes="$tmp/bytes"; mkrule "$bytes/rules/craft" a.md "$cyr one" evidence 'a day'
+mkrule "$bytes/rules/craft" b.md "$(printf '\302\240')led by a no-break space" evidence "$(printf 'bad\377byte')"
+mkrule "$bytes/.claude/rules/craft" c.md 'a rule with a bad byte' cost "$(printf 'worse\377byte')"
+out="$(LC_ALL=en_US.UTF-8 TMPDIR="$state" CLAUDE_PROJECT_DIR="$bytes" CLAUDE_PLUGIN_ROOT="$bytes" \
+        bash "$hook" <<<"$(edit_payload s-bytes)" 2>/dev/null)"; rc=$?
+if [ "$rc" -ne 0 ] || ! jq -e . >/dev/null 2>&1 <<<"$out"; then
+  bad "a rule file with an invalid byte does not stop the loader" "exit $rc: $out"
+elif [ "$(context "$out" | LC_ALL=C grep -c '^- ')" -ne 3 ]; then
+  bad "a rule file with an invalid byte loses no neighbour" "$(context "$out")"
+elif ! context "$out" | LC_ALL=C grep -q "^- $cyr one\$"; then
+  bad "multibyte text in a rule comes out intact" "$(context "$out")"
+elif ! context "$out" | LC_ALL=C grep -q '^- led by a no-break space$'; then
+  bad "a no-break space after the key is stripped" "$(context "$out")"
+else ok "an invalid byte in one rule file stops nothing: exit 0, valid JSON, every rule, Cyrillic intact"; fi
+
+bare() { # $1 = plugin root, $2 = payload: a project with no rules of its own
+  TMPDIR="$state" CLAUDE_PROJECT_DIR="$empty_project" CLAUDE_PLUGIN_ROOT="$1" bash "$hook" <<<"$2" 2>/dev/null
+}
+# --- a file that cannot be read is counted, and its neighbours load -----------
+# A link that points nowhere: unreadable for root too, which a mode is not.
+gone="$tmp/gone"; mkrule "$gone/rules/craft" a.md 'a rule beside the gap' evidence 'a day'
+ln -s "$tmp/nowhere" "$gone/rules/craft/z.md"
+out="$(bare "$gone" "$(edit_payload s-gone)")"; rc=$?
+if [ "$rc" -eq 0 ] && context "$out" | grep -q '^- a rule beside the gap$' \
+   && context "$out" | grep -q 'could not be read, and so are not listed: 1\.'; then
+  ok "an unreadable rule file is counted in the context, exit 0, its neighbour loaded"
+else bad "an unreadable rule file is counted and its neighbour loads" "exit $rc: $(context "$out")"; fi
+mkdir -p "$tmp/allgone/rules/craft"; ln -s "$tmp/nowhere" "$tmp/allgone/rules/craft/z.md"
+out="$(context "$(bare "$tmp/allgone" "$(edit_payload s-allgone)")")"
+if [ "$(wc -l <<<"$out" | tr -d ' ')" -eq 3 ] && [ -z "$(sed -n 2p <<<"$out")" ] \
+   && sed -n 3p <<<"$out" | grep -q '^\*\*Rule files of this scope that could not be read, and so are not listed: 1\.\*\*$'; then
+  ok "a scope with no readable file is the header, one blank line, the count"
+else bad "a scope with no readable file is the header, one blank line, the count" "$out"; fi
+
+# --- input that is not JSON ends quietly, never with a blocking status --------
+out="$(bare "$root" 'not json')"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok "input that is not JSON prints nothing and exits 0"
+else bad "input that is not JSON prints nothing and exits 0" "exit $rc: $out"; fi
+
+# --- the marker: who takes it, who gives it back, and how often ---------------
+# A jq that fails on the emit only stands in for any emit that does not arrive.
+mark() { printf '%s' "$state/orrery-rules-$1-craft"; }
+badjq="$tmp/badjq"; mkdir -p "$badjq"
+printf '#!/bin/sh\ncase " $* " in *" -Rs "*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$badjq/jq"
+chmod +x "$badjq/jq"
+out="$(PATH="$badjq:$PATH" bare "$root" "$(edit_payload s-fail)")"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ] && [ ! -e "$(mark s-fail)" ] && [ -e "$(mark s-fail).failed" ]; then
+  ok "an emit that fails exits 0 and gives the marker back"
+else bad "an emit that fails exits 0 and gives the marker back" "exit $rc, marker: $(ls "$(mark s-fail)"* 2>&1)"; fi
+if [ -n "$(context "$(bare "$root" "$(edit_payload s-fail)")")" ]; then ok "so the next call loads the scope"
+else bad "after a failed emit the next call loads the scope" "it stayed quiet"; fi
+PATH="$badjq:$PATH" bare "$root" "$(edit_payload s-fail2)" >/dev/null
+out="$(PATH="$badjq:$PATH" bare "$root" "$(edit_payload s-fail2)")"
+if [ -e "$(mark s-fail2)" ] && [ -z "$(bare "$root" "$(edit_payload s-fail2)")" ]; then
+  ok "a second failed emit keeps the marker, and the session is not retried again"
+else bad "a second failed emit keeps the marker" "$(ls "$(mark s-fail2)"* 2>&1)"; fi
+if context "$out" | grep -q '^WARNING: .* failed to load twice and will not be tried again' && ! context "$out" | grep -q '/'; then
+  ok "and that second failure is said, once, as a warning that names no path"
+else bad "a second failed emit is said as a warning" "$out"; fi
+mkrule "$tmp/none/rules/craft" nofield.md '' evidence 'evidence with no rule'
+out="$(bare "$tmp/none" "$(edit_payload s-none)")"
+if [ -z "$out" ] && [ -e "$(mark s-none)" ] && [ ! -e "$(mark s-none).failed" ]; then
+  ok "a scope with nothing to load keeps its marker"
+else bad "a scope with nothing to load keeps its marker" "$(ls "$(mark s-none)"* 2>&1), output: $out"; fi
+# Atomic, without a race to win: a marker tested and then written sees no file
+# at a link that points nowhere, writes through it and emits. One created
+# exclusively is refused by the link itself.
+ln -s "$tmp/void" "$(mark s-link)"
+out="$(bare "$root" "$(edit_payload s-link)")"
+if [ -z "$out" ] && [ ! -e "$tmp/void" ]; then ok "a marker path held by a link to nowhere is not taken, and nothing is emitted"
+else bad "a marker path held by a link to nowhere is not taken" "$(printf '%s' "$out" | wc -c) bytes out"; fi
+
+# --- calls made side by side: exactly one of them emits -----------------------
+# Each waits at a gate so they start together; started one after another they
+# are apart by more than the window a marker tested and then written leaves.
+par="$tmp/par"; mkdir -p "$par"; payload="$(edit_payload s-par)"
+for i in 1 2 3 4 5 6 7 8; do
+  ( until [ -e "$tmp/go" ]; do :; done; bare "$root" "$payload" > "$par/$i" ) &
+done
+: > "$tmp/go"; wait
+n="$(find "$par" -type f -size +0 | wc -l | tr -d ' ')"
+if [ "$n" -eq 1 ]; then ok "of eight calls made at once, exactly one emits the scope"
+else bad "of eight calls made at once, exactly one emits the scope" "$n emitted"; fi
+
+# --- a scope larger than an argument may be still loads -----------------------
+big="$tmp/big"; pad="$(head -c 320000 /dev/zero | tr '\0' x)"
+for i in 1 2 3 4 5; do mkrule "$big/rules/craft" "r$i.md" "rule number $i" evidence "$pad"; done
+out="$(bare "$big" "$(edit_payload s-big)")"
+if [ "$(context "$out" | grep -c '^- ')" -eq 5 ]; then ok "a scope of a megabyte and a half loads whole"
+else bad "a scope of a megabyte and a half loads whole" "$(printf '%s' "$out" | wc -c) bytes out"; fi
 
 # --- an unset plugin root falls back to the hook's own directory ------------
 out="$(context "$(run "" "$(edit_payload s11)")")"
-if grep -q '^- ' <<<"$out"; then
-  ok "an unset CLAUDE_PLUGIN_ROOT falls back to the plugin's own rules"
+if grep -q '^- ' <<<"$out" && paths_exist "$out"; then
+  ok "an unset CLAUDE_PLUGIN_ROOT falls back to the plugin's own rules, by an absolute path"
 else
-  bad "an unset CLAUDE_PLUGIN_ROOT falls back to the plugin's own rules" "nothing loaded"
+  bad "an unset CLAUDE_PLUGIN_ROOT falls back to the plugin's own rules" "$(sed -n 1p <<<"$out")"
 fi
 
 # --- a rule about issues loads only where there is a tracker ------------------
@@ -264,9 +448,16 @@ if ! grep -q 'WARNING' <<<"$out"; then
   bad "no jq is announced" "expected a WARNING payload, got: $out"
 elif [ -n "$(nojq)" ]; then
   bad "no jq is announced once" "it warned again on the next tool call"
+elif context "$out" | grep -q '/'; then
+  bad "the no-jq warning names no path" "$(context "$out")"
 else
   ok "no jq is announced once, then the loader stays quiet"
 fi
+# The no-jq marker is taken the same way: a link to nowhere already holds it.
+name="$(ls "$state/nojq" 2>/dev/null | head -1)"; mkdir -p "$state/nojq2"; ln -s "$tmp/void2" "$state/nojq2/$name"
+out="$(TMPDIR="$state/nojq2" PATH="$fakebin" CLAUDE_PLUGIN_ROOT="$root" "$fakebin/bash" "$hook" <<<"$nojq_payload" 2>/dev/null)"
+if [ -n "$name" ] && [ -z "$out" ] && [ ! -e "$tmp/void2" ]; then ok "the no-jq marker is not taken through a link to nowhere"
+else bad "the no-jq marker is not taken through a link to nowhere" "marker '$name', output: $out"; fi
 
 # --- in a repository the markers are Orrery's own ----------------------------
 while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')

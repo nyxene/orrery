@@ -58,6 +58,18 @@ write "$main" "$wt/.orrery/work/w/handoff.md"
 eq "4 a session in the main checkout writing into a worktree archives it" "h" \
   "$(cat "$arch/w@$k1/handoff.md" 2>/dev/null)"
 
+# --- a subagent's progress file is a record like the others -------------------
+# `hooks/progress.sh` names a file one folder deeper, and it is the one record
+# written while its writer may die: the copy has to exist before the worktree goes.
+mkdir -p "$wt/.orrery/work/w/progress"; printf 'done: a\n' > "$wt/.orrery/work/w/progress/worker-a1.md"
+write "$wt" "$wt/.orrery/work/w/progress/worker-a1.md"
+eq "4b a progress file written by the Write tool is archived in its folder" "done: a" \
+  "$(cat "$arch/w@$k1/progress/worker-a1.md" 2>/dev/null)"
+printf 'done: b\n' >> "$wt/.orrery/work/w/progress/worker-a1.md"
+bash_ "$wt" "printf 'done: b' >> .orrery/work/w/progress/worker-a1.md"
+eq "4c and one appended from the shell is copied again" "2" \
+  "$(wc -l < "$arch/w@$k1/progress/worker-a1.md" | tr -d ' ')"
+
 # --- a Bash command archives every worktree -----------------------------------
 printf 'p\n' > "$wt/.orrery/work/w/item.md"
 bash_ "$main" "cd $wt && skills/build/record.sh write --what x"
@@ -108,11 +120,30 @@ before="$(find "$arch" -type f | wc -l | tr -d ' ')"
 mkdir -p "$main/.orrery/work/m"; printf 'm\n' > "$main/.orrery/work/m/retrospective.md"
 write "$main" "$main/.orrery/work/m/retrospective.md"
 eq "10 the main checkout's own records are not copied" "$before" "$(find "$arch" -type f | wc -l | tr -d ' ')"
-printf '' > "$wt/.gitignore"
+ex="$main/.git/info/exclude"; excluded() { grep -c '^/\.orrery/work/$' "$ex" 2>/dev/null || true; }
+eq "10a a project whose .gitignore already ignores them gets no exclude line" "0" "$(excluded)"
+printf '' > "$wt/.gitignore"; printf '{"records":"committed"}' > "$wt/.orrery/config.json"
 printf 'c\n' > "$wt/.orrery/work/w/retrospective.md"
 write "$wt" "$wt/.orrery/work/w/retrospective.md"
-eq "11 a project that commits its records gets no copy" "r" \
-  "$(cat "$arch/w@$own/retrospective.md")"
+eq "11 a project that commits its records gets no copy, and nothing is ignored" "r|0" \
+  "$(cat "$arch/w@$own/retrospective.md")|$(excluded)"
+
+# --- ignoring is the default, and this hook is what makes it so ---------------
+rm -f "$wt/.orrery/config.json"
+write "$wt" "$wt/.orrery/work/w/retrospective.md"
+eq "11a with nothing declared and nothing tracked the first write ignores them, and copies" "1|c|" \
+  "$(excluded)|$(cat "$arch/w@$own/retrospective.md")|$(git -C "$wt" status --porcelain -- .orrery/work)"
+write "$wt" "$wt/.orrery/work/w/retrospective.md"
+bash_ "$wt" "skills/build/record.sh write --what x"
+eq "11b the line is added once" "1" "$(excluded)"
+: > "$ex"; printf '# kept' > "$ex"
+bash_ "$wt" "skills/build/record.sh write --what x"
+eq "11c a Bash call adds it too, after a last line that had no newline" "# kept|/.orrery/work/" \
+  "$(sed -n 1p "$ex")|$(sed -n 2p "$ex")"
+: > "$ex"; git -C "$main" add -f .orrery/work/m/retrospective.md; git -C "$main" commit -q -m records
+write "$wt" "$wt/.orrery/work/w/retrospective.md"
+eq "11d a repository that already tracks records is left committing them" "0" "$(excluded)"
+git -C "$main" rm -q --cached .orrery/work/m/retrospective.md; git -C "$main" commit -q -m untrack
 
 # --- cheap first --------------------------------------------------------------
 fake="$tmp/bin"; mkdir -p "$fake"

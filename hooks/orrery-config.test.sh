@@ -120,6 +120,32 @@ eq "17a a branch began at its first reflog entry, in the call log's spelling" ok
   "$([[ $born =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && [[ ! $born > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]] && echo ok)"
 eq "17b a branch with no reflog began at no known time" "" "$(orrery_born no-such-branch "$main")"
 
+# An isolated agent's tree takes the task branch it creates as its work, and no
+# other tree moves: an owner's worktree, an agent still on its harness branch,
+# a detached one, and a tree on any other branch keep their directory name.
+git -C "$main" worktree add -q -b worktree-owner-wt "$main/.claude/worktrees/owner-wt" 2>/dev/null
+eq "17c an owner's worktree on worktree-<name> is still <name>" "owner-wt" \
+  "$(orrery_work "$main/.claude/worktrees/owner-wt")"
+ag="$main/.claude/worktrees/agent-x"
+git -C "$main" worktree add -q -b worktree-agent-x "$ag" 2>/dev/null
+eq "17d an agent's tree on its harness branch is agent-<id>" "agent-x" "$(orrery_work "$ag")"
+git -C "$ag" switch -q -c t/one 2>/dev/null
+eq "17e after the agent creates its task branch, the work is that branch, slashes replaced" "t-one" \
+  "$(orrery_work "$ag")"
+mkdir -p "$ag/sub"
+eq "17f asked from a folder inside the tree, the same" "t-one" "$(orrery_work "$ag/sub")"
+git -C "$ag" switch -q --detach 2>/dev/null
+eq "17g an agent's tree with a detached HEAD is agent-<id>" "agent-x" "$(orrery_work "$ag")"
+git -C "$main" worktree add -q -b b1 "$main/.claude/worktrees/task-one" 2>/dev/null
+eq "17h a tree not named agent-* keeps its name whatever its branch" "task-one" \
+  "$(orrery_work "$main/.claude/worktrees/task-one")"
+git -C "$main" worktree add -q -b worktree-other "$main/.claude/worktrees/agent-y" 2>/dev/null
+eq "17i only worktree-<this tree's name> is the harness's: agent-y on worktree-other is that branch" \
+  "worktree-other" "$(orrery_work "$main/.claude/worktrees/agent-y")"
+git -C "$main" worktree add -q -b b2 "$main/.claude/worktrees/my-agent-1" 2>/dev/null
+eq "17j the name must start agent-: my-agent-1 on a branch keeps its name" "my-agent-1" \
+  "$(orrery_work "$main/.claude/worktrees/my-agent-1")"
+
 # --- the per-machine directory -------------------------------------------------
 d="$(orrery_local_ensure "$wt")"
 eq "18 local/ belongs to the main checkout, even from a worktree" "$main/.orrery/local" "$d"
@@ -146,6 +172,81 @@ eq "27 an absolute old directory is copied whole" "x" \
   "$(cat "$(orrery_local_file doctor "$tmp/olddir" "$main")/a.md" 2>/dev/null)"
 if orrery_local_file x "" "$tmp" >/dev/null; then bad "28 outside a repository there is no file" "returned 0"
 else ok "28 outside a repository there is no file"; fi
+
+# --- records: local unless the project commits them ----------------------------
+yn() { if "$@"; then printf yes; else printf no; fi; }
+ex="$main/.git/info/exclude"; excluded() { grep -c '^/\.orrery/work/$' "$ex" 2>/dev/null || true; }
+eq "29 nothing declared, nothing tracked: records are not committed" "no" "$(yn orrery_records_committed "$wt")"
+mkdir -p "$wt/.orrery"; printf '{"records":"committed"}' > "$wt/.orrery/config.json"
+eq "30 declared committed" "yes" "$(yn orrery_records_committed "$wt")"
+orrery_records_ignore "$wt"
+eq "30a and then nothing is ignored" "0" "$(excluded)"
+mkdir -p "$wt/.orrery/work/w"; printf 'r\n' > "$wt/.orrery/work/w/item.md"
+git -C "$wt" add -f .orrery/work/w/item.md
+printf '{"records":"elsewhere"}' > "$wt/.orrery/config.json"
+eq "31 an unknown value is read as undeclared: tracked records stay committed" "yes" "$(yn orrery_records_committed "$wt")"
+printf '{"records":"local"}' > "$wt/.orrery/config.json"
+eq "32 declared local wins over what is tracked" "no" "$(yn orrery_records_committed "$wt")"
+rm -f "$wt/.orrery/config.json"
+eq "33 undeclared, with a record tracked in this tree: committed" "yes" "$(yn orrery_records_committed "$wt")"
+git -C "$wt" rm -q --cached .orrery/work/w/item.md
+mkdir -p "$main/.orrery/work/m"; printf 'r\n' > "$main/.orrery/work/m/item.md"; git -C "$main" add -f .orrery/work/m/item.md
+eq "34 undeclared, tracked only in the main checkout: the clone's answer, committed" "yes" "$(yn orrery_records_committed "$wt")"
+git -C "$main" rm -q --cached .orrery/work/m/item.md
+eq "35 outside a repository: not committed, and ignoring does nothing" "no/0" \
+  "$(yn orrery_records_committed "$tmp")/$(orrery_records_ignore "$tmp"; echo $?)"
+printf '# kept' > "$ex"
+orrery_records_ignore "$wt"; orrery_records_ignore "$wt"
+eq "36 not committed: ignored through info/exclude, once, on a line of its own" "# kept|/.orrery/work/|1" \
+  "$(sed -n 1p "$ex")|$(sed -n 2p "$ex")|$(excluded)"
+eq "37 and git no longer sees the records, with no .gitignore written" "|no" \
+  "$(git -C "$wt" status --porcelain -- .orrery/work)|$([ -e "$wt/.gitignore" ] && echo yes || echo no)"
+: > "$ex"; printf '.orrery/work/\n' > "$wt/.gitignore"
+orrery_records_ignore "$wt"
+eq "38 where the project's own .gitignore ignores them, nothing is added" "0" "$(excluded)"
+rm -f "$wt/.gitignore"
+chmod a-w "$main/.git/info"; : > "$ex" 2>/dev/null; chmod a-w "$ex"
+eq "39 an exclude file that cannot be written is not an error" "0" "$(orrery_records_ignore "$wt" 2>&1; echo $?)"
+chmod u+w "$main/.git/info" "$ex"
+
+# --- local first, committed afterwards: the line Orrery wrote is taken out -----
+printf '# /.orrery/work/\n/.orrery/work/private/\n' > "$ex"
+orrery_records_ignore "$wt"
+eq "40 local: the line is written beside the project's own" "1|yes" "$(excluded)|$(yn orrery_records_ignored "$wt")"
+printf '{"records":"committed"}' > "$wt/.orrery/config.json"
+orrery_records_ignore "$wt"
+eq "41 then declared committed: exactly that line is gone, and the rest of the file is as it was" \
+  "# /.orrery/work/|/.orrery/work/private/|2|no" \
+  "$(sed -n 1p "$ex")|$(sed -n 2p "$ex")|$(wc -l < "$ex" | tr -d ' ')|$(yn orrery_records_ignored "$wt")"
+eq "42 and git add takes a record with no -f" "0" "$(git -C "$wt" add .orrery/work/w/item.md 2>&1; echo $?)"
+git -C "$wt" rm -q --cached .orrery/work/w/item.md
+printf '/.orrery/work/\n' > "$ex"; orrery_records_ignore "$wt"
+eq "43 when it was the only line, the file is left empty" "0" "$(wc -c < "$ex" | tr -d ' ')"
+printf '.orrery/work/\n' > "$ex"; orrery_records_ignore "$wt"
+eq "44 a rule the project spelled its own way survives, and is reported as ignoring" ".orrery/work/|yes" \
+  "$(cat "$ex")|$(yn orrery_records_ignored "$wt")"
+printf '/.orrery/work/\n' > "$ex"; chmod a-w "$ex"
+eq "45 a line that cannot be removed is not an error, and is not reported as gone" "0|yes" \
+  "$(orrery_records_ignore "$wt" 2>&1; echo $?)|$(yn orrery_records_ignored "$wt")"
+chmod u+w "$ex"
+# Byte for byte: what is left is the original less the one line, whatever else it held.
+left() { printf "$1" > "$ex"; orrery_records_ignore "$wt"; printf "$2" > "$tmp/want"
+  if cmp -s "$ex" "$tmp/want"; then printf same; else od -c "$ex" | head -4; fi; }
+eq "45a a NUL byte elsewhere in the file costs none of its other lines" "same" \
+  "$(left '# keep\n/.orrery/work/\nbin\0ary\n/scratch/\n' '# keep\nbin\0ary\n/scratch/\n')"
+eq "45b a line spelled with a carriage return stays, and so do trailing blank lines" "same" \
+  "$(left '/.orrery/work/\r\n/.orrery/work/\n/x/\n\n\n' '/.orrery/work/\r\n/x/\n\n\n')"
+eq "45c a last line with no newline is kept, and gains one" "same" "$(left '/.orrery/work/\n# last' '# last\n')"
+eq "45d and no temporary file is left beside it" "" "$(ls "$main/.git/info" | grep -v '^exclude$')"
+: > "$ex"
+# One tree commits its records on a branch the others have not merged: the file
+# is the clone's, so the line follows whichever tree touched its records last.
+orrery_records_ignore "$main"
+eq "46 trees that disagree: a local tree writes the line, and the committing one sees it" "1|yes" \
+  "$(excluded)|$(yn orrery_records_ignored "$wt")"
+orrery_records_ignore "$wt"
+eq "47 and the committing tree's own call removes it again" "0|no" "$(excluded)|$(yn orrery_records_ignored "$wt")"
+rm -f "$wt/.orrery/config.json"; : > "$ex"
 
 printf '\n%s checks, %s failing\n' "$((pass + fail))" "$fail"
 [ "$fail" -eq 0 ]

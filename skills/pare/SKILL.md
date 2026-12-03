@@ -1,6 +1,6 @@
 ---
 name: pare
-description: Take the smallest solution that actually works. Invoke when writing, adding, refactoring, or designing anything, and whenever a proposal has grown a layer nobody asked for. Not a licence to skim — understanding is never what gets shortened. Not for deciding how much review a change earns (use `plan`); this governs the size of the solution, never the size of the check on it.
+description: Take the smallest solution that actually works. Not a licence to skim — understanding is never shortened — nor for deciding how much review a change earns (use `plan`). Invoke when writing, adding, refactoring, or designing anything, and whenever a proposal has grown a layer nobody asked for.
 argument-hint: "[what you are about to build]"
 ---
 
@@ -86,9 +86,12 @@ Some simplifications carry a known ceiling: a global lock, a linear scan that
 becomes quadratic, a heuristic that is right most of the time. Those are fine —
 they are choices, not accidents.
 
-File them with `debt` at the moment you make the choice, naming the ceiling and
-what would raise it. Not at the end of the task: by then the reason is gone,
-and a shortcut whose reason is gone is indistinguishable from a mistake.
+Say so at the moment you make the choice, naming the ceiling and what would
+raise it. Not at the end of the task: by then the reason is gone, and a shortcut
+whose reason is gone is indistinguishable from a mistake. Where the ceiling is
+one the task will meet, raise it here, even when that is large or leads away
+from the task, and say in the report what it cost; file it with `debt` only if
+the owner, before or during the fix, says to defer it.
 
 ## Output
 

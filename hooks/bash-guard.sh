@@ -77,6 +77,11 @@ on_exit() {
 trap on_exit EXIT
 
 input="$(cat)"
+# Not strict here: pass it through, see orrery_guards_strict.
+. "$(cd "$(dirname "$0")" && pwd -P)/orrery-config.sh"
+gdir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
+[ -n "$gdir" ] && [ -d "$gdir" ] || gdir="${CLAUDE_PROJECT_DIR:-.}"
+orrery_guards_strict "$gdir" || exit 0
 
 # A guard that cannot run must not fail open. Without jq every check below is
 # skipped, the hook exits non-zero, and the harness treats that as a non-blocking

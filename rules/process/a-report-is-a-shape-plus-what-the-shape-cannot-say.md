@@ -1,7 +1,7 @@
 ---
 rule: lead every report with the shape that carries it — an ASCII diagram for a mechanism, a table for a comparison, a list for a sequence — and keep the prose to what the shape cannot say; a step handed to the owner names only output that was seen
 scope: process
-evidence: "a working practice fixed in writing after it held only while someone remembered to ask for it; the attention it protects gates every piece of work, and a report explaining in prose what a diagram would have shown spends it twice on one fact; and a step that promised output nobody had seen sent the owner searching a screen for a line that was never going to be there"
+evidence: "a practice that held only while someone remembered to ask for it; a report explaining in prose what a diagram would have shown spends attention twice on one fact; a step that promised output nobody had seen sent the owner searching a screen for a line that was never going to be there"
 ---
 
 Open with the thing that can be *seen* rather than read, chosen by what is being
@@ -36,9 +36,9 @@ not sending it. It also has to survive being pasted into an issue, a commit
 message or a plan document, all of which are plain text.
 
 **Why the shape comes first even when the prose is good:** drawing it is what
-exposes the part you had not worked out. Canon §7 makes this point about
-thinking rather than presentation, and it is the reason this is not a formatting
-preference — a report you could not draw is a report you do not yet understand.
+exposes the part you had not worked out. Canon §7 says so — "drawing it exposes
+what you had not worked out" — and it is the reason this is not a formatting
+preference: a report you could not draw is a report you do not yet understand.
 
 **How to apply:** before writing the report, decide which of the four rows above
 it is, and draw that first. Then delete every sentence that a reader could have
@@ -49,6 +49,13 @@ say so in the step.
 Exceptions run one way only: a question that asked for prose gets prose, and a
 document whose form is fixed elsewhere — a rule file, a changelog entry, a
 retrospective's mandatory tables — keeps its own form.
+
+**Where it comes from:** a working practice was fixed in writing after it had held
+only while someone remembered to ask for it. The attention it protects gates
+every piece of work, and a report explaining in prose what a diagram would have
+shown spends it twice on one fact. And a step that promised output nobody had
+seen sent the owner searching a screen for a line that was never going to be
+there.
 
 **Related:** the rule that an umbrella's closer posts the phase retrospective is
 the same law narrowed to one document. The rule that you name the members rather

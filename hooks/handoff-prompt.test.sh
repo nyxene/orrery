@@ -15,6 +15,9 @@
 # marker is neither read nor written. Outside a repository it falls back to
 # $TMPDIR, which is pointed here too.
 set -uo pipefail
+# This suite proves what the hook does where a project asked for the strict mode;
+# what it does with no setting is `hooks/guards-mode.test.sh`.
+export ORRERY_GUARDS=strict
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/handoff-prompt.sh"

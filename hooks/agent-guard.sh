@@ -36,6 +36,11 @@ on_exit() {
 trap on_exit EXIT
 
 input="$(cat)"
+# Not strict here: pass it through, see orrery_guards_strict.
+. "$(cd "$(dirname "$0")" && pwd -P)/orrery-config.sh"
+gdir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
+[ -n "$gdir" ] && [ -d "$gdir" ] || gdir="${CLAUDE_PROJECT_DIR:-.}"
+orrery_guards_strict "$gdir" || exit 0
 
 # The same fail-open the Bash guard had: without jq this exits 127, the harness
 # reads that as a non-blocking error, and the spawn it could not read proceeds.

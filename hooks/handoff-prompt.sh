@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# PreCompact hook. Stops the first compaction of a session to ask whether there
-# is residue worth carrying, because compaction *is* the context reset the
-# `handoff` skill exists for.
+# PreCompact hook. Where the project declares `"guards": "strict"`, stops the
+# first compaction of a session to ask whether there is residue worth carrying,
+# because compaction *is* the context reset the `handoff` skill exists for.
+# Anywhere else it lets the compaction proceed and prints nothing.
 #
 # Nothing triggered `handoff`. The skill was well-specified and its trigger lived
 # only in its own `description` — read when someone is already looking for it,
@@ -40,16 +41,25 @@ input="$(cat)"
 # This hook blocks. Blocking on input it cannot read is worse than not firing —
 # unlike a guard, refusing here protects nothing and can strand a full session.
 # So it declines to act, and says so rather than failing silently.
+# shellcheck source=hooks/orrery-config.sh
+# No `dirname`: this runs before the no-jq branch, on whatever PATH there is.
+here="${0%/*}"; [ "$here" != "$0" ] || here=.
+. "$here/orrery-config.sh"
 if ! command -v jq >/dev/null 2>&1; then
+  orrery_guards_strict "${CLAUDE_PROJECT_DIR:-$PWD}" || exit 0
   printf '{"systemMessage":"orrery: the handoff reminder needs jq and could not run. Compaction proceeded; if work is unfinished, run orrery:handoff by hand."}\n'
   exit 0
 fi
 
-session="$(jq -r '.session_id // "nosession"' <<<"$input")"
-# shellcheck source=hooks/orrery-config.sh
-. "$(dirname "$0")/orrery-config.sh"
-cwd="$(jq -r '.cwd // empty' <<<"$input")"
+session="$(jq -r '.session_id // "nosession"' <<<"$input" 2>/dev/null || true)"
+cwd="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="${CLAUDE_PROJECT_DIR:-$PWD}"
+# The first compaction is stopped only where the project asked for the strict
+# mode (orrery_guards_strict); anywhere else it proceeds, and `handoff` is the
+# person's to invoke.
+orrery_guards_strict "$cwd" || exit 0
+# A payload that could not be read names no session: blocking on it is worse than not firing.
+[ -n "$session" ] || exit 0
 marker="$(orrery_marker "handoff-$session" "$cwd")"
 
 [ -e "$marker" ] && exit 0
@@ -62,7 +72,7 @@ Decide, then act:
 - **Is there unfinished work in this tree?** Run `orrery:handoff`. The dead ends matter most: what was already tried and does not work is the part a fresh session cannot reconstruct and will otherwise repeat.
 - **Cannot name what would finish the work?** Then there was none to hand off. Say so in one line and continue — a session that leaves no residue should leave none, and a tracker that collects diary entries stops being read.
 
-The handoff is `.orrery/work/<work>/handoff.md` in the work'"'"'s own tree, committed with it; closing the work deletes it.
+The handoff is `.orrery/work/<work>/handoff.md` in the work'"'"'s own tree — kept on this machine, or committed with the work where the project commits its records; closing the work deletes it.
 
 When you are done, say you are ready to compact.'
 

@@ -1,7 +1,7 @@
 {
   "name": "orrery",
-  "version": "0.35.0",
-  "description": "A plugin built to follow a method for coding agents: consensus planning, fan-out execution, debt tracking, rules earned from real incidents, and guards that fire before every shell call.",
+  "version": "1.0.0",
+  "description": "A plugin built to follow a method for coding agents: consensus planning, fan-out execution, mess fixed where it is found, rules earned from real incidents, and guards you switch on with one line.",
   "author": {
     "name": "Evgeniy Kovrov",
     "url": "https://github.com/nyxene"

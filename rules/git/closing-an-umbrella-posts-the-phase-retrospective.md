@@ -2,7 +2,7 @@
 rule: the party whose act empties an umbrella closes it, and writes the phase record in its four-part table form in the same change
 scope: git
 tracker: github
-evidence: "a phase of sixteen merged pull requests across twelve task issues completed with no retrospective posted anywhere, found only when someone opened the umbrella looking for the spend; the umbrella then stayed open for hours after its last item was done, because the act that emptied it belonged to no step of any skill. Separately, a retrospective posted as prose without its tables had to be found by the owner and rewritten in place"
+evidence: "a phase of sixteen merged pull requests completed with no retrospective anywhere, its umbrella open for hours after its last item, because emptying it was no skill's step; separately, a retrospective posted as prose without its tables had to be rewritten in place"
 ---
 
 An umbrella issue closes when its last child leaves, performed by whoever's act
@@ -24,11 +24,15 @@ almost never one of the sessions that did the work, so running it there reports
 the closer's own spend and nothing else. The phase record is built by reading
 the children's records back out of the repository — each child's
 `.orrery/work/<work>/retrospective.md`, which arrived on the default branch with
-its merge — and that is what the machine-readable header block in each of them
-is for, and why that block has to stay identical across them. It does, because
-no one writes it by hand: `record.sh write` generates it, and the pull-request
-gate refuses to open a pull request (or, without a tracker, the first push)
-whose record is not committed. The phase
+its merge where the project commits its records, and otherwise sits in the main
+checkout's `.orrery/local/work/` — and that is what the machine-readable header
+block in each of them is for, and why that block has to stay identical across
+them. It does, because no one writes it by hand: `record.sh write` generates
+it. Under `"guards": "strict"` the pull-request gate also refuses to open a pull
+request (or, without a tracker, the first push) whose record is missing —
+from the commit where records are committed, from disk where they are kept on
+the machine; with no such setting nothing refuses, and a missing record is
+found only here. The phase
 form is the one part nothing generates, which is why it is here.
 
 **How to apply:**
@@ -57,6 +61,13 @@ form is the one part nothing generates, which is why it is here.
    cell is `not captured`. Do not reconstruct it from memory: an invented number
    cannot be told from a real one later, which is the only reason any of this is
    written down.
+
+**The incidents:** a phase of sixteen merged pull requests across twelve task
+issues completed with no retrospective posted anywhere, found only when someone
+opened the umbrella looking for the spend; the umbrella then stayed open for
+hours after its last item was done, because the act that emptied it belonged to
+no step of any skill. Separately, a retrospective posted as prose without its
+tables had to be found by the owner and rewritten in place.
 
 **Related:** `rules/git/reopen-umbrella-issues-after-each-pr.md` is the other
 half of keeping a parent's state honest — that one is about an umbrella closing

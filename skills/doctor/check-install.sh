@@ -22,10 +22,34 @@
 # copy that is running, not the rules of whatever version the inspected project
 # has cached. Run as the plugin — the normal case — those are the same thing.
 #
-# Usage: check-install.sh [project-dir]   (default: $CLAUDE_PROJECT_DIR or cwd)
+# Usage: check-install.sh [--no-log] [project-dir]   (default: $CLAUDE_PROJECT_DIR or cwd)
+#
+# `--no-log` (before or after the project) runs every check and writes nothing:
+# no run log, no cache baseline, no `.orrery/local/`, no state moved. It is for
+# tooling that reads the verdict on a project it should not write into. An
+# existing baseline is still compared against.
 set -uo pipefail
 
-PROJECT="${1:-${CLAUDE_PROJECT_DIR:-$PWD}}"
+NOLOG=0 ALL=0 PROJECT=""
+for a in "$@"; do
+  case "$a" in --no-log) NOLOG=1 ;; --all) ALL=1 ;; *) PROJECT="$a" ;; esac
+done
+# Without `--all`, only what is broken is printed: the heading, each ✗ with the
+# lines under it, and the verdict. A healthy install answers in two lines. What
+# is merely worth knowing — a choice the project made, how much the plugin was
+# used — is one flag away and never asks the person to decide anything.
+if [ "$ALL" = 0 ]; then
+  out="$(bash "$0" --all "$@" 2>&1)"; rc=$?
+  printf '%s\n' "$out" | awk 'NR == 1 { print; next } /^\033\[31m✗/ { keep = 1; print; next }
+    /^    / && keep { print; next } /^doctor: / || /^\(log not written/ { print; next } { keep = 0 }'
+  # A run that died before its verdict would leave a heading and an exit status.
+  if [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -q '^doctor: '; then
+    printf 'doctor stopped before its verdict (exit %s). Its last lines:\n' "$rc"
+    printf '%s\n' "$out" | tail -5 | sed 's/^/    /'
+  fi
+  exit "$rc"
+fi
+PROJECT="${PROJECT:-${CLAUDE_PROJECT_DIR:-$PWD}}"
 PROJECT="$(cd "$PROJECT" 2>/dev/null && pwd -P || echo "$PROJECT")"
 fail=0
 ok()   { printf '\033[32m✓\033[0m %s\n' "$1"; }
@@ -53,7 +77,7 @@ DIGEST_FILE="$LOG_DIR/$slug.cache-digest"
 # would re-record silently and report the next run as its first, which is the
 # same state an edited install produces.
 OLD_LOG_DIR="$HOME/.claude/orrery-doctor-log"
-if [ -d "$OLD_LOG_DIR" ] && [ ! -d "$LOG_DIR" ]; then
+if [ "$NOLOG" = 0 ] && [ -d "$OLD_LOG_DIR" ] && [ ! -d "$LOG_DIR" ]; then
   mkdir -p "$STATE_DIR" 2>/dev/null && mv "$OLD_LOG_DIR" "$LOG_DIR" 2>/dev/null \
     && warn "moved previous state from $OLD_LOG_DIR to $LOG_DIR"
 fi
@@ -61,9 +85,13 @@ fi
 # In a repository the state is the project's own, in `.orrery/local/doctor/`
 # beside the call log, and what the home directory held for this project is
 # carried over once and left there. Outside one, the home directory it is.
+# Under --no-log the baseline is only looked up, in either place.
 # shellcheck source=hooks/orrery-config.sh
 . "$(dirname "$0")/../../hooks/orrery-config.sh"
-if LOCAL="$(orrery_local_ensure "$PROJECT")" && mkdir -p "$LOCAL/doctor" 2>/dev/null; then
+if [ "$NOLOG" = 1 ]; then
+  d="$(orrery_local_read doctor/cache-digest "$DIGEST_FILE" "$PROJECT")"
+  [ -z "$d" ] || DIGEST_FILE="$d"
+elif LOCAL="$(orrery_local_ensure "$PROJECT")" && mkdir -p "$LOCAL/doctor" 2>/dev/null; then
   LOG="$(orrery_local_file doctor/log.md "$LOG" "$PROJECT")"
   DIGEST_FILE="$(orrery_local_file doctor/cache-digest "$DIGEST_FILE" "$PROJECT")"
   LOG_DIR="$LOCAL/doctor"
@@ -85,7 +113,7 @@ command -v jq >/dev/null 2>&1     || have_jq=0
 command -v claude >/dev/null 2>&1 || have_claude=0
 
 if [ "$have_jq" -eq 1 ]; then ok "jq on PATH"; row "jq" "ok"
-else bad "jq missing — loaders announce failure, guards fail closed (deny everything)"; row "jq" "missing"; fi
+else bad "jq missing — loaders announce failure; under \"guards\": \"strict\" the Bash and Agent guards deny everything, and without it no guard checks anything"; row "jq" "missing"; fi
 
 if [ "$have_claude" -eq 1 ]; then ok "claude CLI on PATH"; row "claude CLI" "ok"
 else
@@ -430,7 +458,7 @@ if [ "$have_jq" -eq 1 ] && [ -n "${install_path:-}" ] && [ -d "$install_path" ];
     # for the name filter to reject. The name filter stays for the file shape.
     now=$(find "$install_path" -type f ! -name '.in_use' ! -path '*/.in_use/*' -print0 2>/dev/null \
             | LC_ALL=C sort -z | xargs -0 $sum 2>/dev/null | $sum | cut -d' ' -f1)
-    mkdir -p "$LOG_DIR" 2>/dev/null
+    [ "$NOLOG" = 1 ] || mkdir -p "$LOG_DIR" 2>/dev/null
     recorded=$(cat "$DIGEST_FILE" 2>/dev/null)
     rec_path="${recorded%%	*}"
     rec_digest="${recorded##*	}"
@@ -438,7 +466,10 @@ if [ "$have_jq" -eq 1 ] && [ -n "${install_path:-}" ] && [ -d "$install_path" ];
     # The write is checked: a baseline reported as recorded and never written
     # makes every later run another "first run", and nothing says so.
     if [ -z "$recorded" ] || [ "$rec_path" != "$install_path" ]; then
-      if ! printf '%s\t%s\n' "$install_path" "$now" 2>/dev/null > "$DIGEST_FILE"; then
+      if [ "$NOLOG" = 1 ]; then
+        warn "no cache baseline for $install_path, and --no-log records none — the cache is not checked for edits on this run"
+        row "cache unedited" "not recorded (--no-log)"
+      elif ! printf '%s\t%s\n' "$install_path" "$now" 2>/dev/null > "$DIGEST_FILE"; then
         warn "could not record a cache baseline at $DIGEST_FILE — not writable here, so whether the cache was edited cannot be checked"
         row "cache unedited" "unknown (baseline not writable)"
       elif [ -z "$recorded" ]; then
@@ -478,7 +509,11 @@ if [ "$have_jq" -eq 1 ]; then
     out=$("$check" --report "$PROJECT" 2>&1); rc=$?
     case "$rc" in
       0) ok "deny-list current"; row "deny-list" "current" ;;
-      1) bad "deny rules missing from this project's settings"
+      1) # The shipped list is a default a project may take or leave: missing rules
+         # are broken only where the project asked for the strict mode. This
+         # project's own settings, not the session's: the answer is about $PROJECT.
+         if case "${ORRERY_GUARDS:-}" in strict) true ;; off) false ;; *) orrery_guards_strict_in "$PROJECT" ;; esac; then bad "deny rules missing from this project's settings"
+         else warn "deny rules this plugin ships are not in this project's settings — optional unless \"guards\": \"strict\""; fi
          printf '%s\n' "$out" | sed 's/^/    /'
          # The only copy with both operands resolved: the session-start hook
          # prints the path too, but leaves the project to default. The plugin
@@ -727,7 +762,10 @@ if [ -n "$top" ]; then
     row "planDirectory" "retired, still declared"
   fi
   dsrc="$(orrery_config_source debtLabels "$PROJECT")"
-  [ "$dsrc" = default ] || { warn "debtLabels is retired ($dsrc config) — replaced by areas and debtPool, and read in legacy mode only while areas is absent; move it to those keys (a person's edit — the model may not write it)"; row "debtLabels" "retired, still declared"; }
+  [ "$dsrc" = default ] || { warn "debtLabels is retired ($dsrc config) — replaced by areas, and read in legacy mode only while areas is absent; move it to that key (a person's edit — the model may not write it)"; row "debtLabels" "retired, still declared"; }
+  # Session start no longer lists a retired key, so this is where a host hears of it.
+  bsrc="$(orrery_config_source debtPool "$PROJECT")"
+  [ "$bsrc" = default ] || { warn "debtPool is retired ($bsrc config) — nothing reads it and no task owes a debt quota; remove the key from that file (a person's edit — the model may not write it)"; row "debtPool" "retired, still declared"; }
   nareas="$(jq -r '.areas | arrays | length' <<<"$(orrery_config_json "$PROJECT")" 2>/dev/null || true)"
   [ "${nareas:-0}" -le 8 ] || warn "areas declares $nareas values; the method allows at most eight, since a longer axis stops sorting anything (a person's edit)"
   # Copied once into `.orrery/` when a hook first needed them, and left where
@@ -748,8 +786,19 @@ if [ -n "$top" ]; then
   # A change on the default branch that brought no `.orrery/work/*/retrospective.md`
   # is work merged without its record. Not a fault — a gate may have been waived,
   # or the change predates records — so it is counted, not failed.
-  if git -C "$PROJECT" check-ignore -q .orrery/work/x 2>/dev/null; then
-    warn ".orrery/work/ is ignored here, so records are in no branch: each is copied to .orrery/local/work/ in the main checkout when record.sh or the Write and Edit tools write it, and that copy is the only one once its worktree is removed — the project's choice; commit .orrery/work/ to keep them in the repository"
+  # What ignores a record here, as git names it: `<file>:<line>:<pattern>`.
+  why="$(git -C "$PROJECT" check-ignore -v .orrery/work/x 2>/dev/null | cut -f1)"
+  # Local once and committed now: the line Orrery wrote is a leftover, and
+  # "declare committed" said to a project that has is advice already taken.
+  if orrery_records_committed "$PROJECT" && case "$why" in */info/exclude:*:/.orrery/work/) true ;; *) false ;; esac; then
+    warn "this project commits its records, but the line Orrery wrote while they were local is still in the repository's info/exclude ($why), so git add refuses a new record — it is removed when the next record is written; or delete that one line"
+    row "records" "stale exclude line"
+  elif [ -n "$why" ] && [ "$(orrery_config records "" "$PROJECT")" = committed ]; then
+    # Any other rule is the project's own, and Orrery edits none of them.
+    warn "this project declares that it commits its records, but a rule of its own ignores .orrery/work/ ($why), so git add refuses a new record — remove or narrow that rule (a person's edit; Orrery did not write it)"
+    row "records" "ignored by the project's own rule"
+  elif [ -n "$why" ] || ! orrery_records_committed "$PROJECT"; then
+    warn ".orrery/work/ is kept out of git here, so records are in no branch: each is copied to .orrery/local/work/ in the main checkout when record.sh or the Write and Edit tools write it, and that copy is the only one once its worktree is removed — the default; declare \"records\": \"committed\" to keep them in the repository"
     row "records" "work ignored"
   else
     # The default branch as the guard finds it; HEAD only where neither exists.
@@ -758,10 +807,10 @@ if [ -n "$top" ]; then
     n=0 r=0
     while read -r c; do
       n=$((n + 1))
-      # `diff-tree --root`: a root commit or a shallow clone's boundary has no
-      # parent, and `$c~1` failing there counted its record as missing.
-      git -C "$PROJECT" diff-tree --root --no-commit-id --name-only -r -m --first-parent "$c" 2>/dev/null \
-        | grep -q '^\.orrery/work/[^/]*/retrospective\.md$' && r=$((r + 1))
+      # `diff-tree --root`: a root or shallow boundary has no parent for `$c~1`.
+      # Read whole: piped, an early `grep -q` killed git past 64 KiB of paths.
+      <<<"$(git -C "$PROJECT" diff-tree --root --no-commit-id --name-only -r -m --first-parent "$c" 2>/dev/null)" \
+        grep -q '^\.orrery/work/[^/]*/retrospective\.md$' && r=$((r + 1))
     done < <(git -C "$PROJECT" log --first-parent --since="$since" --format=%H "$tip" 2>/dev/null)
     if [ "$n" -gt 0 ] && [ "$r" -lt "$n" ]; then
       warn "$r of $n changes on the default branch in the last $DAYS days brought a record of their work"
@@ -819,6 +868,7 @@ echo
 if [ "$fail" -eq 0 ]; then echo "doctor: clean"; else echo "doctor: $fail area(s) need attention"; fi
 
 # --- append a compact row to the per-project log for trend-analysis ---------
+[ "$NOLOG" = 0 ] || { echo "(log not written: --no-log)"; exit "$fail"; }
 mkdir -p "$LOG_DIR" 2>/dev/null
 [ -f "$LOG" ] || printf '# orrery doctor log — %s\n\nOldest run at top, newest at the bottom — check the tail for the latest.\n\n---\n' "$PROJECT" 2>/dev/null > "$LOG"
 if {

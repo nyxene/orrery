@@ -1,7 +1,7 @@
 ---
 rule: write the members or the command that counts them, never the number
 scope: craft
-evidence: "one revision pass found six stale counts in two documents, every one of them spelled as a word, while the checker that verifies counts was green. Among them: 'the four phases' of a tool with five, and 'two of the fifteen scripts have no test' where seventeen scripts had four untested. Each had been read by every session since it went wrong"
+evidence: "one revision pass found six stale counts in two documents, every one spelled as a word, while the checker that verifies counts was green — 'the four phases' of a tool with five among them; each had been read by every session since it went wrong"
 ---
 
 A count in prose is a claim that decays on its own. Write the members, or name
@@ -32,6 +32,12 @@ what counts: "count them in the script rather than here". Where a number is
 genuinely load-bearing, put it beside the command that produced it, so the next
 reader can re-run it. When you do delete a stale count, delete the number rather
 than incrementing it: incrementing fixes today and schedules the same bug.
+
+**The incident:** one revision pass found six stale counts in two documents,
+every one of them spelled as a word, while the checker that verifies counts was
+green. Among them: "the four phases" of a tool with five, and "two of the
+fifteen scripts have no test" where seventeen scripts had four untested. Each
+had been read by every session since it went wrong.
 
 **Related:** `rules/process/a-command-proves-only-the-question-it-asked.md` — a
 green checker proves what it matched, not what you meant it to cover, and this

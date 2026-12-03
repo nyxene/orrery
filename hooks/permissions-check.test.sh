@@ -12,9 +12,12 @@
 # control; a rule string no real settings file could contain is what keeps a
 # green case green for the right reason.
 #
-# 36 cases, numbered as the plan's list numbers them after the duplicate labels
-# were resolved.
+# Cases are numbered as the plan's list numbers them after the duplicate labels
+# were resolved; the suite prints how many it ran.
 set -uo pipefail
+# This suite proves what the hook does where a project asked for the strict mode;
+# what it does with no setting is `hooks/guards-mode.test.sh`.
+export ORRERY_GUARDS=strict
 while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
@@ -479,10 +482,14 @@ else
   ok "30 an unset CLAUDE_PLUGIN_ROOT compares against this checkout's own deny-list"
 fi
 
-# 31 — emit first, record second. Closing stdout makes the printf fail, and under
-#      `set -euo pipefail` that takes the script with it before the state write.
+# 31 — emit first, record second. A stdout opened for reading makes the printf
+#      fail, and under `set -euo pipefail` that takes the script with it before
+#      the state write. Not a closed stdout: a launcher may reopen a closed
+#      standard descriptor on /dev/null before the hook starts — the Rust
+#      runtime does, and `env` is a Rust program on Ubuntu 26.04 — and then
+#      the write succeeds and the case fails against a correct hook.
 scenario "$r1" "$r2"
-env HOME="$home" CLAUDE_PLUGIN_ROOT="$root" bash "$hook" "$proj" >&- 2>/dev/null
+env HOME="$home" CLAUDE_PLUGIN_ROOT="$root" bash "$hook" "$proj" 1</dev/null 2>/dev/null
 sp="$(statepath "$home" "$proj")"
 # Read before the next run: that one speaks, and writing state is what it is
 # supposed to do — checking afterwards would find the second run's file.

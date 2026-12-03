@@ -11,6 +11,9 @@
 # different: the shape of the payload, the lines worth mutating, and the two
 # ways it must refuse rather than judge.
 set -uo pipefail
+# This suite proves what the hook does where a project asked for the strict mode;
+# what it does with no setting is `hooks/guards-mode.test.sh`.
+export ORRERY_GUARDS=strict
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 guard="$here/agent-guard.sh"

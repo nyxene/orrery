@@ -1,7 +1,7 @@
 ---
 rule: state owned by another system is fetched before it is read — a local mirror answers the right question with full confidence whether or not it has been refreshed
 scope: craft
-evidence: "twice. A library's maintainers answered questions about what a *consumer* had installed by reading their own working tree, which their one-way publication flow keeps ahead of anything released: a file added the day after a release was recommended to that consumer as something to copy out of its own install, where it does not exist, and the consumer's repository visibility was asserted from the title of one of its own commits rather than from a command. The second reached the default branch in files that ship verbatim, and in a commit message and two tracker entries that cannot be edited; a whole second change was spent on the half that could. Both were caught by the consuming project, not by any gate. Earlier: a release was prepared against a version number that had already shipped four hours earlier. The clone's newest tag and the local status tool agreed with each other and with nothing real; release notes for an already-published version were edited before a publishing gate — the one component that had to reach the other system to do its job — refused the attempt. Cost was a release cycle spent twice"
+evidence: "twice, three misreadings: a consumer's install read from the library's own working tree, so a file it does not have was recommended to it; its repository visibility read off one of its commit titles; a release prepared at a version that had shipped four hours earlier"
 ---
 
 A fact that lives in another system — a remote's tags, a published release, an
@@ -58,6 +58,25 @@ name the system and refresh from it.
 When a refresh is not possible — no network, no credential — say which reading
 you are giving rather than presenting a snapshot as current. "The newest tag in
 this clone is X; I have not asked the source" is a different and honest claim.
+
+**The incidents:**
+
+- A library's maintainers answered questions about what a *consumer* had
+  installed by reading their own working tree, which their one-way publication
+  flow keeps ahead of anything released: a file added the day after a release
+  was recommended to that consumer as something to copy out of its own install,
+  where it does not exist.
+- In the same episode the consumer's repository visibility was asserted from the
+  title of one of its own commits rather than from a command. That reached the
+  default branch in files that ship verbatim, and in a commit message and two
+  tracker entries that cannot be edited; a whole second change was spent on the
+  half that could. Both were caught by the consuming project, not by any gate.
+- Earlier, a release was prepared against a version number that had already
+  shipped four hours before. The clone's newest tag and the local status tool
+  agreed with each other and with nothing real; release notes for an
+  already-published version were edited before a publishing gate — the one
+  component that had to reach the other system to do its job — refused the
+  attempt. A release cycle was spent twice.
 
 **Related:** `rules/process/a-command-proves-only-the-question-it-asked.md` is
 the neighbouring failure and the one this is most easily mistaken for — there

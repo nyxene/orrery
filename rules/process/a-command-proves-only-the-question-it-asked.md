@@ -2,7 +2,7 @@
 rule: before reporting, name the claim and name what establishes it — a command proves only the question it asked, a truncated output only its own part, and a decision nothing at all about the world
 scope: process
 canon: 3
-evidence: "incidents, merged. In a multi-agent run, a call exhausted its structured-output retries and was reported as a hard failure while its pull request had merged; a second agent reported as running while it babysat its own poll loop and never returned, its work having landed without it — a task was nearly re-run from scratch against an already-merged branch. A reflog piped through `head` showed three clean commits and the audit was reported as finding nothing; a fourth was found later by hand, carrying private residue to a remote, and the repository had to be deleted and recreated. A ruling that a project must not be touched was written up as evidence that nothing was installed there, and reached two shipped documents. A commit was reported as pushed because the commit before it had succeeded, and cached versions as in use because a marker path existed, when that path is a directory of locks and it was empty. A claim about how a permission layer matches commands was written from the shape of the pattern, then rewritten from the vendor's own published documentation, and both were wrong about the running machine — the first reached the default branch in a file that ships verbatim, one publication away from being a consumer's, before a probe caught it, and one paragraph took three attempts to state. A project's repository visibility was asserted from the title of one of its own commits, which said what its author had been doing and not what the repository is; the false version reached the default branch in files that ship verbatim and in entries that cannot be edited"
+evidence: "six incidents: a run reported failed whose work had merged; a reflog cut by `head` read as a clean audit, so a repository was recreated; a ruling read as a fact about an install; a commit read as a push; a permission rule misread from its pattern, then its docs; visibility read off a commit title"
 ---
 
 A green result is evidence for the question it answered and for nothing beside
@@ -89,6 +89,33 @@ state" is a different claim, and an honest one.
 
 When a report has already gone out, correct it plainly and say what the evidence
 actually proved.
+
+**The incidents:** six, one for each substitution.
+
+- **A harness's signal.** In a multi-agent run, a call exhausted its
+  structured-output retries and was reported as a hard failure while its pull
+  request had merged; a second agent was reported as running while it babysat
+  its own poll loop and never returned, its work having landed without it. A
+  task was nearly re-run from scratch against an already-merged branch.
+- **A truncated output.** A reflog piped through `head` showed three clean
+  commits and the audit was reported as finding nothing. A fourth was found
+  later by hand, carrying private residue to a remote, and the repository had to
+  be deleted and recreated.
+- **A decision.** A ruling that a project must not be touched was written up as
+  evidence that nothing was installed there, and reached two shipped documents.
+- **A neighbouring question.** A commit was reported as pushed because the
+  commit before it had succeeded, and cached versions as in use because a marker
+  path existed, when that path is a directory of locks and it was empty.
+- **A specification.** A claim about how a permission layer matches commands was
+  written from the shape of the pattern, then rewritten from the vendor's own
+  published documentation, and both were wrong about the running machine. The
+  first reached the default branch in a file that ships verbatim, one
+  publication away from being a consumer's, before a probe caught it, and one
+  paragraph took three attempts to state.
+- **A commit message.** A project's repository visibility was asserted from the
+  title of one of its own commits, which said what its author had been doing and
+  not what the repository is. The false version reached the default branch in
+  files that ship verbatim and in entries that cannot be edited.
 
 **Related:** Canon §3 is the general form, and this is the collection of ways to
 satisfy it literally and still be wrong.

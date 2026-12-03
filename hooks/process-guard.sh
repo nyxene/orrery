@@ -1,20 +1,64 @@
 #!/usr/bin/env bash
 # PreToolUse guard for the Bash tool, and for the edit tools on Orrery's two
-# settings files (see that block below). One act refused until its obligation is
-# met — where the work heads for the default branch, with no auditor run in this
-# session since it last did, or with no record of the work committed — and one
+# settings files (see that block below). It refuses only where the project
+# declares `"guards": "strict"`; anywhere else every call passes, unread. One
+# act refused until its obligation is met — where the work heads for the default
+# branch, with no passing auditor's verdict about the change it carries, or with
+# no record of the work, committed where the project commits them — and one
 # act refused outright, because the harness does it the safe way:
 # `git worktree add`. The act is `gh pr create` where the project's tracker is
 # GitHub, and a branch's first `git push` where it has none.
 #
 # The gate does not reach: a pull request opened by a person, in
 # the web UI, through `gh api`, or by a spelling its matcher misses; a heredoc
-# fed to a shell (`bash <<EOF`), whose body runs although it is read as text; a
+# fed to a shell (`bash <<EOF`), whose body runs although it is read as text,
+# and `$(…)` or a backtick in the body of an unquoted `<<EOF`, which run too; a
 # project that switched the call log off, where the auditor half has nothing to
-# read; commits pushed to a pull request after its audit; and a merge that needs
-# no pull request where a project allows one. It refuses falsely on a line of a
-# multi-line quoted string that begins with `gh pr create` — it reads lines, not
-# shell quoting — which costs an argument, not a boundary.
+# read; commits pushed to a pull request after its audit; a commit made in the
+# same call as the gated act (`git commit … && gh pr create --head B`), which is
+# read at B's tip before it runs and then opened with it; a first push whose
+# words shell quoting hides, or, where the quoting cannot be read (below), a
+# `;`, `|` or `&&` inside quotes cuts short, since it splits them on spaces, and
+# one where `-d`, `--delete` or `--mirror` stands inside a quoted option value
+# so read, or in a trailing comment — which ends its check unsent; a merge that
+# needs no pull request where a project allows one; and a second head flag
+# spelled so its count misses it (`--he"ad"`). It never takes the branch from
+# the tree, which a command can change before the act runs: a create names it
+# with `--head` first, and a first push names every branch it sends. It refuses
+# falsely on a call that spells a head flag twice, or opens or pushes twice,
+# which costs an argument or a second call, not a boundary.
+#
+# ## Lines, and quoting
+#
+# The matchers read lines: `^` is a command position at the start of every
+# line. But a line of a multi-line quoted string starts no command, and a
+# newline inside a quoted value ends none — `X="a⏎b" gh pr create` opens one.
+# So a command that holds a quote is read twice: as lines, heredoc bodies
+# dropped, and as a view of the same bytes in which a quoted space, tab, newline
+# or `; & | ( )` is a placeholder no matcher reads as a blank or a boundary. It
+# is refused where either reading finds a gated act; the view only adds.
+#
+# The view alone decides only in a simple command, whose quoting a count of
+# quotes reads as bash and zsh do: none of `$(`, `${`, `$[`, a backtick, `\`,
+# `#`, `<<`, `((` or a CR; every quote closed; outside quotes no `(`, no glob
+# character and no `$name`; no word a shell or a program that runs a string
+# (`executors`, below); and no word naming a shell's function, alias or command
+# table. There a line of a quoted message that begins with `gh pr create` is
+# text, and passes. The limit, stated: a builtin, program, alias or function
+# that runs quoted text and is caught neither by that list nor by the table
+# check — a git or gh alias, say — now passes where the line reading refused
+# it. A bash string cannot carry a
+# NUL, so none is looked for. A quote left open, or a command over 64 KB, is
+# read as lines alone, as before.
+#
+# A heredoc body is dropped only where its terminator line follows; a `<<EOF`
+# that is no heredoc — inside quotes, a shift in `$((…))` — and has one later
+# still hides the lines between, and one that is a heredoc but has none is now
+# read as commands, a false refusal. The view joins no newline inside `$(…)`,
+# a backtick or parentheses, so `X=$(echo⏎) gh pr create` still passes. And in
+# a command the view does not decide alone, a quoted line
+# `ORRERY_WAIVE="x" gh pr create` that only the line reading sees records a
+# waiver nobody issued.
 #
 # ## Why a separate file from hooks/bash-guard.sh
 #
@@ -56,8 +100,9 @@
 #
 # For months the refusal sat on `gh issue close`, with a workflow in the host
 # repository reopening what a merge closed bare. Both are gone. The record is now
-# a file committed with the work (`skills/build/record.sh`), so the act that
-# carries it to the default branch is the pull request, and the refusal moved
+# a file written with the work (`skills/build/record.sh`) — kept on the machine
+# by default, committed where the project says so — so the act it is owed at
+# is the pull request, or a first push, and the refusal moved
 # there in the same change — a forcing function retired without its successor
 # is a gap. Closing an issue is the person's act again, and the workflow no
 # longer rewrites a state a person sets.
@@ -87,12 +132,23 @@ deny() {
 # — the same fail-open the probes assert, reached by one path instead of three.
 # A line whose deletion changes no observable behaviour is a line that reads as
 # a decision and is not one.
-input="$(cat)"
+# `--audited <branch>` asks the pull-request gate's audit question for one
+# branch, from a terminal or a pod's landing: no payload is read — a terminal
+# would wait on stdin — and no guards mode, since it says rather than refuses.
+# Answered once the gate's functions exist, below.
+checking=""
+if [ "${1:-}" = --audited ]; then
+  checking="${2:-}"; [ -n "$checking" ] || { echo "usage: process-guard.sh --audited <branch>" >&2; exit 2; }
+  input='{}'
+else input="$(cat)"; fi
 cmd="$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null || true)"
 # The tree the command runs in, from the harness; the launch directory when the
-# payload has none. Where the waiver and the gate's state are written.
+# payload has none; with `--audited`, where it is run. Where the waiver is written.
 dir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
 [ -n "$dir" ] && [ -d "$dir" ] || dir="${CLAUDE_PROJECT_DIR:-.}"
+[ -z "$checking" ] || dir="$PWD"
+# Not strict here: pass it through, see orrery_guards_strict.
+[ -n "$checking" ] || orrery_guards_strict "$dir" || exit 0
 
 # `gh pr create`, however it is spaced or flagged, but only where a command can
 # actually start. An unanchored match would refuse `echo "gh pr create"` and a
@@ -132,22 +188,101 @@ ghflags="(-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?[[:space:]]+)*"
 # `ORRERY_WAIVE="…" gh pr create` was a command here — refused, or worse,
 # recorded as a waiver nobody issued. Everything between `<<WORD` and `WORD` is
 # dropped before either matcher reads the command. `<<<` is a here-string and
-# untouched; `<<-` strips leading tabs from the terminator, as bash does; a body
-# with no terminator runs to the end. One heredoc per line is read — a second
+# untouched; `<<-` strips leading tabs from the terminator, as bash does. A body
+# opens only where its terminator line follows, the rule `bash-guard.sh` keeps:
+# when a body ran to the end, `echo "see <<EOF"` hid every line after it. The
+# lines are indexed once, so that look ahead costs nothing per line — searching
+# forward from each `<<` took 11 s on 56 KB, past the hook's timeout, and a hook
+# that times out passes the call. One heredoc per line is read — a second
 # on the same line is the rare spelling this leaves to the matchers. A heredoc
 # fed to a shell (`bash <<EOF`) runs its body, and this lets it through: that is
 # the fail-open direction, and the header names it.
-scan="$(awk -v sq="'" '
-  hd { t = $0; if (dash) sub(/^\t+/, "", t); if (t == delim) hd = 0; next }
-  { print; s = $0; gsub(/<<</, "\001", s)
-    if (match(s, "<<-?[ \t]*[\"" sq "]?[A-Za-z_][A-Za-z0-9_]*")) {
+scan="$(awk '
+  { l[NR] = $0; at[$0] = NR; t = $0; sub(/^\t+/, "", t); tat[t] = NR }
+  END { for (i = 1; i <= NR; i++) {
+    if (hd) { t = l[i]; if (dash) sub(/^\t+/, "", t); if (t == delim) hd = 0; continue }
+    print l[i]; s = l[i]; gsub(/<<</, "\001", s)
+    if (match(s, "<<-?[ \t]*[\"\047]?[A-Za-z_][A-Za-z0-9_]*")) {
       m = substr(s, RSTART, RLENGTH); dash = (m ~ /^<<-/)
-      sub("^<<-?[ \t]*[\"" sq "]?", "", m); delim = m; hd = 1 } }' <<<"$cmd" 2>/dev/null || printf '%s' "$cmd")"
+      sub("^<<-?[ \t]*[\"\047]?", "", m); delim = m; hd = 1 }
+    if (hd && (dash ? tat[delim] : at[delim]) <= i) hd = 0 } }' <<<"$cmd" 2>/dev/null || printf '%s' "$cmd")"
+
+# A simple command: none of these, each of which opens a context where a quote
+# counts otherwise, or text runs — `${x:-'"'}` and `$[ '"' ]` nest quotes in
+# bash, zsh reads no quote inside `(( ))`. One line each, so each is pinned by a
+# case of its own.
+simple=1
+case "$cmd" in *'$('*) simple="" ;; esac
+case "$cmd" in *'${'*) simple="" ;; esac
+case "$cmd" in *'$['*) simple="" ;; esac
+case "$cmd" in *'`'*) simple="" ;; esac
+case "$cmd" in *\\*) simple="" ;; esac
+case "$cmd" in *'#'*) simple="" ;; esac
+case "$cmd" in *'<<'*) simple="" ;; esac
+case "$cmd" in *'(('*) simple="" ;; esac
+case "$cmd" in *$'\r'*) simple="" ;; esac
+# The view: the bytes of `scan`, each in place, but where a quote is open a
+# space, tab, newline or `; & | ( )` is `\037` — neither a blank nor a word
+# character in any locale, so a quoted line starts no command and a quoted
+# value runs on to the act after it, while every path and flag reads as it
+# did. A three-state count, outside, `'…'` and `"…"` (`$'…'` and `$"…"` are a
+# `$` and a quote), byte by byte and printed as it goes, so linear. Its last
+# line is `N` where the command is not simple for another reason: outside
+# quotes a `(` — a subshell, a substitution, a zsh glob qualifier `(e:…:)` — a
+# glob character (zsh's `^` too), or, outside `'…'`, a `$name` (zsh's
+# `$=name`, `$~name`, `$^name`, `$+name` too), any of which leaves a word
+# unknown until it runs; or a word that is an executor, read with its quotes
+# and `$` deleted, after its last `/` or `=`, in any case — a macOS disk finds
+# `/bin/BASH`; or a word that names a table a shell runs or looks commands up
+# in, before a `[` or as the whole word — zsh's `functions`, `aliases`,
+# `commands` and their `dis_`, `g` and `s` kinds, bash's `BASH_ALIASES` and
+# `BASH_CMDS` — whichever builtin writes it (`read`, `printf -v`, `set -A`,
+# `zparseopts -A`…). zsh's other such arrays are read-only. A quote left open
+# or an awk that fails leaves no view.
+#
+# The executors: the shells, words that evaluate, schedule or replay a string,
+# what runs its arguments through a shell or another host, and the
+# interpreters `bash-guard.sh` lists. The list is not complete and cannot be:
+# a builtin or program that runs quoted text and is caught neither here nor by
+# the table check is the header's stated limit.
+executors="sh bash zsh dash ksh mksh oksh yash ash fish csh tcsh busybox eval exec source . alias trap mapfile readarray complete compgen bind fc history typeset declare local export readonly integer float emulate sched zargs zstyle zpty ssh su sudo doas runuser xargs parallel watch env timeout nohup script flock find at batch tmux screen expect make gmake vi vim nvim ex emacs node python python2 python3 ruby perl php osascript deno bun npx npm pnpm yarn awk gawk mawk nawk sed gsed lua tclsh pwsh powershell"
+us=$'\037'; nl=$'\n'; view=""
+case "$scan" in *\"*|*"$q"*) [ "${#scan}" -gt 65536 ] || view="$(LC_ALL=C awk -v us="$us" -v ex="$executors" '
+  function word() {
+    if (tolower(w) in x) bad = 1
+    if (w ~ /^((dis_)?[gs]?aliases|(dis_)?functions|commands|BASH_ALIASES|BASH_CMDS)$/) bad = 1
+    w = "" }
+  BEGIN { n = split(ex, e, " "); for (i = 1; i <= n; i++) x[e[i]] = 1 }
+  { k = split($0, c, "")
+    for (i = 1; i <= k; i++) { ch = c[i]; p = st
+      if (p == 0 && ch == "\047") st = 1
+      if (p == 0 && ch == "\"") st = 2
+      if (p == 1 && ch == "\047") st = 0
+      if (p == 2 && ch == "\"") st = 0
+      if (p != st) { printf "%s", ch; continue }
+      if (p != 1 && ch == "$" && c[i + 1] ~ /[A-Za-z0-9_@*#?!$=~^+-]/) bad = 1
+      if (p == 0 && ch == "(") bad = 1
+      if (p == 0 && index("*?[{^", ch)) bad = 1
+      if (p == 0 && index(" \t;&|()<>", ch)) { word(); printf "%s", ch; continue }
+      if (p && index(" \t;&|()", ch)) ch = us
+      if (ch == "[" && w ~ /(functions|aliases|commands|BASH_ALIASES|BASH_CMDS)$/) bad = 1
+      if (ch == "/" || ch == "=") w = ""; else if (ch != "$" && length(w) < 33) w = w ch
+      printf "%s", ch }
+    if (st) printf "%s", us; else { word(); print "" } }
+  END { if (st) exit 1; print (bad ? "N" : "S") }' <<<"$scan" 2>/dev/null)" || view="" ;; esac
+vflag="${view##*$'\n'}"; view="${view%$'\n'*}"
+# The readings: the lines, and the view where it differs from them — or, in a
+# simple command, the view alone. `txt` is both, one after the other, for the
+# matchers that only ask whether something is there.
+reads=("$scan")
+[ -z "$view" ] || [ "$view" = "$scan" ] || reads=("$scan" "$view")
+[ -z "$simple" ] || [ "$vflag" != S ] || [ "${#reads[@]}" = 1 ] || reads=("$view")
+txt="${reads[0]}"; [ "${#reads[@]}" = 1 ] || txt="$txt$nl$view"
 
 # The fingerprint `hooks/call-log.sh` writes, computed the same way, byte for
-# byte — including `nosession` and `nohash` — because the pull-request gate
-# below looks this session up in that log, and a different spelling of the same
-# session finds nothing there and refuses forever.
+# byte — including `nosession` and `nohash` — because a waiver records it, and a
+# reader joining waivers to the log matches the two spellings. The pull-request
+# gate no longer looks a session up: a verdict counts whichever session wrote it.
 fingerprint() {
   local s fp=""
   s="$(jq -r '.session_id // "nosession"' <<<"$input" 2>/dev/null || true)"
@@ -161,9 +296,12 @@ fingerprint() {
 
 # The escape, and the record, are the same act. Without this the gate has no
 # supported way past it, and a gate with no supported way past it is removed
-# rather than obeyed. $1 is the matched segment, $2 the act as recorded.
+# rather than obeyed. $1 is the matched segment, $2 the act as recorded, $3 the
+# segment's byte offset in its reading. Noted here, in `waived`, and recorded
+# at the end, once every reading is gated: an act one reading waives may be one
+# the other refuses, and a refused call records nothing.
 waive() {
-  local rest reason record
+  local rest reason lead LC_ALL=C
   # Parameter expansion rather than sed, after the sed version accepted `""` as
   # a reason: the quoted branch returned empty, the unquoted fallback then
   # captured the two quote characters themselves, and an empty waiver was
@@ -175,7 +313,13 @@ waive() {
     "'"*) reason="${rest#\'}"; reason="${reason%%\'*}" ;;
     *)    reason="${rest%% *}" ;;
   esac
-  if [ -z "$reason" ]; then
+  # Read from the view, a reason holds placeholders where the command has a
+  # space, a newline or `;&|()`. The view keeps every byte in place, so the
+  # command's own bytes are cut from the lines at the same offset — in bytes,
+  # whatever the locale, hence `LC_ALL` above. A tab or newline is a space.
+  case "$reason" in *"$us"*) lead="${rest%%"$reason"*}"; reason="${scan:$(($3 + ${#1} - ${#rest} + ${#lead})):${#reason}}" ;; esac
+  [ -z "$reason" ] || reason="${reason//[$'\t\n']/ }"
+  if [ -z "${reason// /}" ]; then
     deny "ORRERY_WAIVE is set with no reason behind it.
 
 A waiver with an empty reason records that something was skipped and not why,
@@ -183,28 +327,37 @@ which is the silence the waiver exists to end. Write the reason:
 
   ORRERY_WAIVE=\"owner said to skip it, we are mid-incident\" $2"
   fi
-  # `command`, never `typed`. The field says *how* the waiver arrived, and on
-  # this path the token was spelled by whichever agent composed the Bash call —
-  # not by the owner. Hardcoding the strongest provenance class here asserted
-  # owner authorization for a self-authorized skip, in the one file whose value
-  # is that its rows are true. `stated` is for a human running waiver.sh.
-  #
-  # And the record is what permits, rather than something attempted beside it.
-  # This was `|| true` with stderr discarded, so a recording that failed — no
-  # project root, an unwritable directory — granted the exemption silently and
-  # left nothing at all. Fail open on input this cannot read; fail closed on a
-  # record it cannot write. Those are different questions and they get opposite
-  # answers on purpose.
-  if ! record="$(cd "$dir" 2>/dev/null && ORRERY_WAIVE_SESSION="$(fingerprint)" \
-        bash "$here/waiver.sh" "$2" "$reason" command 2>&1)"; then
-    deny "The waiver could not be recorded, so the exemption is not granted.
+  # One row per act and reason, though both readings find it.
+  case "$nl$waived" in *"$nl$2"$'\t'"$reason$nl"*) ;; *) waived="$waived$2"$'\t'"$reason$nl" ;; esac
+}
+# `command`, never `typed`. The field says *how* the waiver arrived, and on
+# this path the token was spelled by whichever agent composed the Bash call —
+# not by the owner. Hardcoding the strongest provenance class here asserted
+# owner authorization for a self-authorized skip, in the one file whose value
+# is that its rows are true. `stated` is for a human running waiver.sh.
+#
+# And the record is what permits, rather than something attempted beside it.
+# This was `|| true` with stderr discarded, so a recording that failed — no
+# project root, an unwritable directory — granted the exemption silently and
+# left nothing at all. Fail open on input this cannot read; fail closed on a
+# record it cannot write. Those are different questions and they get opposite
+# answers on purpose.
+record_waivers() {
+  local act reason record
+  while IFS=$'\t' read -r act reason; do
+    [ -n "$act" ] || continue
+    if ! record="$(cd "$dir" 2>/dev/null && ORRERY_WAIVE_SESSION="$(fingerprint)" \
+          bash "$here/waiver.sh" "$act" "$reason" command 2>&1)"; then
+      deny "The waiver could not be recorded, so the exemption is not granted.
 
 $record
 
 An unrecorded skip is the silence this gate exists to end — it cannot be handed
 out on the strength of having tried."
-  fi
+    fi
+  done <<<"$waived"
 }
+waived=""; gated=" "
 
 # --- a worktree is made by the harness, never by `git worktree add` ----------
 # The sandbox protects `.claude/` paths in every checkout, so this fails there,
@@ -212,7 +365,7 @@ out on the strength of having tried."
 # every protection lifted for the whole call. The harness's own ways cover the
 # need, so it is refused either way. `rtk` may have rewritten `git` already.
 gitflags="(-[Cc][[:space:]]+([^[:space:]\"${q}]|\"[^\"]*\"|${q}[^${q}]*${q})+[[:space:]]+|--?[A-Za-z][A-Za-z-]*(=[^[:space:]]*)?[[:space:]]+)*"
-if grep -qE "${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}worktree[[:space:]]+add\\b" <<<"$scan"; then
+if grep -qE "${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}worktree[[:space:]]+add\\b" <<<"$txt"; then
   deny "A session does not make worktrees with git worktree add: in the sandbox it
 fails on protected .claude/ paths, and outside it nothing is protected. Use
 EnterWorktree for this session, or isolation: \"worktree\" on an Agent. If
@@ -227,8 +380,8 @@ fi
 # And the records (`orrery-config.sh` states the rule: `.orrery/local/` is
 # written only by hooks). What is at stake is the evidence, not the gates' force
 # — every gate here is a nudge, and an idle auditor is cheaper than a forged
-# row — so the threat is erasing or rewriting: the call log, the gate's state
-# (deleted, its "since" resets), the waiver log, `deny.json` (a matching hash
+# row — so the threat is erasing or rewriting: the call log (its verdict rows
+# are what the gate decides from), the waiver log, `deny.json` (a matching hash
 # silences the startup line), the session markers (a worktree's creator record), the
 # doctor's cache-digest baseline, the archived records, `onboard/install-record.json`
 # (rollback writes it into the plugin registry), and the decline record with its
@@ -292,11 +445,11 @@ lit() { awk '{ o = ""; for (i = 1; i <= length($0); i++) { c = substr($0, i, 1);
 # rest of the path. A draft directory under `onboard/` stays open, named with its
 # trailing slash; bare, it cannot be told from `install-record.json`.
 cfgpath="($(lit '\.orrery/+')($(lit '(local/+)?config\.json|deny-declined\.json')|$(lit 'local/+')[^/[:space:]\"${q};&|]+|$(lit 'local/+(sessions|doctor|work)/')[^[:space:]\"${q};&|]*)/*|$(lit '\.orrery/+local/+onboard/+')[^/[:space:]\"${q};&|]+|$(lit '\.orrery(/+local)?')/*|$(lit '\.claude/+orrery-deny\.json')/*|$(lit '\.(orrery|claude)/')([^[:space:];&|]*/)?\\.\\.?(/[^[:space:]\"${q};&|]*)?)"
-cfg="${cfgpath}([\"${q}[:space:];&|)]|\$)"
+cfg="${cfgpath}([\"${q}[:space:];&|)${us}]|\$)"
 target="$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input" 2>/dev/null || true)"
 if grep -qiE "(^|/)\\.orrery/+(local/+)?config\\.json(/.*)?\$|(^|/)\\.\\.?/(.*/)?config\\.json\$|(^|/)\\.orrery/+(deny-declined\\.json|local/+([^/]+|(sessions|doctor|work)/.*|onboard/+[^/]+))/*\$|(^|/)\\.orrery/(.*/)?\\.\\.?(/|\$)|(^|/)\\.claude/+orrery-deny\\.json/*\$|(^|/)\\.\\.?/(.*/)?orrery-deny\\.json\$" <<<"$target"; then deny "$settings_msg"; fi
-if grep -qE "${pos}([a-z]*sh[[:space:]]+|(\\.|source)[[:space:]]+)?[^;&|[:space:]]*call-log\\.sh([\"${q}[:space:];&|)]|\$)" <<<"$scan"; then deny "$settings_msg"; fi
-if grep -qE ">[>|]?[[:space:]]*[\"${q}]?[^[:space:];&|]*${cfg}|${pos}tee\\b[^;&|<]*${cfg}|${pos}sed\\b[^;&|]*[[:space:]](-[A-Za-z]*[iI]|--in-place)[^;&|]*${cfg}|${pos}perl\\b[^;&|]*[[:space:]](-[A-Za-z]*i([^A-Za-z]|$)|--in-place)[^;&|]*${cfg}|${pos}(mv|rm|ln|link)\\b[^;&|]*${cfg}|${pos}cp\\b[^;&|]*[[:space:]](-[A-Za-z]*l|--link)[^;&|]*${cfg}|${pos}(cp|install|truncate)\\b[^;&|]*${cfgpath}[\"${q}]?[[:space:]]*($|[;&|)])" <<<"$scan"; then
+if grep -qE "${pos}([a-z]*sh[[:space:]]+|(\\.|source)[[:space:]]+)?[^;&|[:space:]]*call-log\\.sh([\"${q}[:space:];&|)${us}]|\$)" <<<"$txt"; then deny "$settings_msg"; fi
+if grep -qE ">[>|]?[[:space:]]*[\"${q}]?[^[:space:];&|]*${cfg}|${pos}tee\\b[^;&|<]*${cfg}|${pos}sed\\b[^;&|]*[[:space:]](-[A-Za-z]*[iI]|--in-place)[^;&|]*${cfg}|${pos}perl\\b[^;&|]*[[:space:]](-[A-Za-z]*i([^A-Za-z]|$)|--in-place)[^;&|]*${cfg}|${pos}(mv|rm|ln|link)\\b[^;&|]*${cfg}|${pos}cp\\b[^;&|]*[[:space:]](-[A-Za-z]*l|--link)[^;&|]*${cfg}|${pos}(cp|install|truncate)\\b[^;&|]*${cfgpath}[\"${q}]?[[:space:]${us}]*($|[;&|)${us}])" <<<"$txt"; then
   deny "$settings_msg"
 fi
 
@@ -311,25 +464,24 @@ fi
 # for itself.
 #
 # Readable only where the project keeps a call log, because that is the only
-# record of what this session spawned. It is on unless the project declared
+# record of what an auditor ruled. It is on unless the project declared
 # `"callLog": false`; switched off, or unreadable → pass through, per the
 # header, and the text in `plan` and `build` carries it there.
 #
-# "Since the last one" comes from a state file this guard appends to whenever it
-# lets `gh pr create` through, `.orrery/local/pr-gate.tsv` in the main checkout
-# beside the log, ignored by its own `.gitignore`. It lived in git's common
-# directory until Orrery's files moved into `.orrery/`; its rows come with it
-# once. A row counts only if the call log holds `ran` for its id: a create that
-# failed did not open anything, and must not consume the audit.
-#
-# What passes is the latest audit's verdict, not an auditor having been spawned:
-# a background spawn is `ran` the moment it launches, and this gate read only
-# that until a BLOCKING verdict and an opened pull request were found compatible.
-# The verdict is a row `call-log.sh` writes when the auditor finishes; rows are
-# compared in the order they were written, because foreground rows share a
-# second. An auditor spawned after the last verdict is still owed one — its
-# `call` row is the one compared, since a foreground spawn's `ran` lands after its
-# verdict. With two auditors at once, the one that finished last decides.
+# What passes is the latest verdict about the change being opened — not about
+# this session, not since a time. The auditor names the commit it read under
+# `## Audited`, `call-log.sh` keeps that id in field 5 of the verdict row, and
+# the verdict is about that commit's change: its edits from where it left the
+# default branch, the work's record set aside, as one patch id. A rebase that
+# leaves those edits alone keeps the verdict; a fix commit, or anything else
+# changed after the audit, does not — after the audit only the record lands.
+# Any session's verdict counts: the change is the key, and a work crosses
+# sessions. The newest row per commit stands for it; rows are compared newest
+# first, an exact commit with no process, a patch id for at most 20 commits —
+# about a second, well under the hook's timeout, whose effect on the command is
+# not known — and once the bound has skipped a row, nothing older matches. With an empty id on the branch's side nothing is
+# compared, even a row naming its exact commit: a change of nothing has nothing a
+# pass could be about, and `"" = ""` would open it.
 #
 # The log is a session's to read and not to write: a row that says `pass` is the
 # one forgery that would now open a gate, so the recorder named at a command's
@@ -339,24 +491,46 @@ fi
 # The work's record, missing from commit $1 — or the one the default branch
 # already holds, an earlier work's met again under a reused branch or worktree
 # name. It travels with the work and arrives on the default branch with the
-# merge, which is the closing act. Where the project ignores `.orrery/work/`, on
-# disk is all there can be.
+# merge, which is the closing act. Where the project keeps `.orrery/work/` out of
+# git — ignored, or not committed and so ignored at its first write — on disk is
+# all there can be: in this tree, or in the main checkout, where
+# `work-archive.sh` copies it when another tree opens the pull request.
 record_missing() { # $1 = commit, $2 = the work's name (default: this tree's)
-  local base last
+  local last
   rec=".orrery/work/${2:-$(orrery_work "$dir")}/retrospective.md"
-  base="$(git -C "$top" rev-parse -q --verify refs/remotes/origin/HEAD 2>/dev/null \
-    || git -C "$top" rev-parse -q --verify main 2>/dev/null || true)"
+  base="$(base_ref)"
   last="$(git -C "$top" log -1 --format=%H "$1" -- "$rec" 2>/dev/null || true)"
   { ! git -C "$top" cat-file -e "$1:$rec" 2>/dev/null \
     || { [ -n "$base" ] && [ -n "$last" ] && git -C "$top" merge-base --is-ancestor "$last" "$base"; }; } \
-    && ! { git -C "$top" check-ignore -q "$rec" 2>/dev/null && [ -f "$top/$rec" ]; }
+    && ! { kept_local && { [ -f "$top/$rec" ] || [ -f "$(orrery_main "$dir")/$rec" ]; }; }
+}
+# The default branch's commit, which the record check and the change id share.
+base_ref() { git -C "$top" rev-parse -q --verify refs/remotes/origin/HEAD 2>/dev/null \
+  || git -C "$top" rev-parse -q --verify main 2>/dev/null || true; }
+# The work's own record is what may land after an audit, so no change id or
+# changed path counts it: a reviewer of the change never read it.
+unrec=(':(exclude,glob).orrery/work/*/retrospective.md' ':(exclude,glob).orrery/work/*/handoff.md' ':(exclude,glob).orrery/work/*/progress/**')
+# The change at commit $1, as one patch id; empty when anything fails or nothing
+# is left. Context lines are kept: without them the same line added at another
+# place is the same change, a false pass; with them a rebase that moved a line
+# beside a hunk refuses, which is the price. The width is fixed at three and no
+# textconv filter runs, so `diff.context` or a lossy driver in someone's config
+# cannot make two changes one.
+change_id() { git -C "$top" diff --no-color --no-ext-diff --no-textconv --no-renames -U3 --binary --full-index "$base...$1" -- . "${unrec[@]}" 2>/dev/null \
+  | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1; }
+# The paths of that change, renames as both paths — what `545-audit-by-risk` tiers.
+branch_paths() { git -C "$top" diff --name-only --no-renames "$base...$1" -- . "${unrec[@]}" 2>/dev/null; }
+kept_local() {
+  orrery_records_committed "$top" || return 0
+  orrery_records_ignore "$top"
+  git -C "$top" check-ignore -q "$rec" 2>/dev/null
 }
 no_record() { # $1 = the act, $2 = where the record had to be
   # An ignoring project passes on the file alone, so it is told to write, not commit.
   local why="$rec is not in $2, or is the one the default branch already holds
 from an earlier work of the same name." how="Write it and commit it with the work:"
-  git -C "$top" check-ignore -q "$rec" 2>/dev/null && why="$rec is not on disk." \
-    && how="This project ignores .orrery/work/, so it is never committed: write it,
+  kept_local && why="$rec is not on disk." \
+    && how="This project keeps .orrery/work/ out of git, so it is never committed: write it,
 and the file on disk is all this check needs:"
   deny "$1 is where the work heads for the default branch, and its record is
 missing: $why
@@ -373,43 +547,63 @@ If the owner told you in this session to skip the record, quote them:
 
   ORRERY_WAIVE=\"owner: <their words>\" $1 …"
 }
-# What this session's audits since $1 come to: pass, fail, unread, pending — an
-# auditor spawned after the last verdict — or nothing. Reads $log, $fp.
-audit() {
-  awk -F'\t' -v fp="$fp" -v since="$1" '
-        $2 == fp && $3 == "Agent" && ($4 == "auditor" || $4 ~ /:auditor$/) && $1 > since {
-          if ($6 == "call") call[$7] = NR
-          else if ($6 == "ran") ran[$7] = 1
-          else if ($6 == "pass" || $6 == "fail" || $6 == "unread") { at = NR; v = $6 }
-        }
-        END { for (id in call) if ((id in ran) && call[id] > at) v = "pending"; print v }
-  ' "$log"
+# Sets $why to nothing when the latest verdict about the change on ref $2 is a
+# pass, and to what refuses it otherwise; $1 names the branch. Reads $log, $top.
+verdict_for() {
+  local tip id c v r k n=0 nc=0 skip=0 seen="" since=""
+  why="" base="$(base_ref)"
+  tip="$(git -C "$top" rev-parse -q --verify "$2^{commit}" 2>/dev/null || true)"
+  id=""; [ -z "$tip" ] || [ -z "$base" ] || id="$(change_id "$tip")"
+  [ -n "$base" ] || why="the default branch does not resolve (no origin/HEAD, no main)"
+  [ -n "$tip" ] || why="the branch is not in this clone"
+  [ -n "$why$id" ] || why="nothing is left once the work's record files are set aside"
+  if [ -n "$why" ]; then why="$1 has no change to compare: $why."; return; fi
+  while IFS=$'\t' read -r _ c v; do
+    if [ "$c" = - ]; then nc="$v"; continue; fi
+    # Past a row the bound skipped, nothing matches: an older exact pass must not
+    # outrank a newer verdict on the same change that was never compared.
+    r="" k=""
+    if [ "$skip" = 0 ]; then [ "${#c}" != 40 ] && [ "${#c}" != 64 ] || r="$c"; fi
+    if [ "$r" != "$tip" ] && [ "$n" -lt 20 ]; then
+      n=$((n + 1)) k="no match"; r="$(git -C "$top" rev-parse -q --verify "$c^{commit}" 2>/dev/null || true)"
+      [ -n "$r" ] || k="not in this clone"
+      [ -z "$r" ] || [ "$r" = "$tip" ] || [ "$(change_id "$r")" != "$id" ] || r="$tip"
+    fi
+    if [ "$r" = "$tip" ]; then
+      [ "$v" != fail ] || why="The latest verdict on this change (${c:0:12}) is BLOCKING FINDINGS. Fix what it found, commit, and audit the new head; whether to open it anyway is the owner's to rule."
+      [ "$v" != unread ] || why="The latest verdict on this change (${c:0:12}) is none of CLEAN, MINOR FINDINGS or BLOCKING FINDINGS, so it cannot be read as a pass. Audit again."
+      return
+    fi
+    [ -n "$since" ] || since="$c"
+    if [ -n "$k" ]; then seen="$seen ${c:0:12} $k,"; else skip=$((skip + 1)); fi
+  done < <(awk -F'\t' '$3 == "Agent" && ($4 == "auditor" || $4 ~ /:auditor$/) && ($6 == "pass" || $6 == "fail" || $6 == "unread") {
+             if ($5 ~ /^[0-9a-f]+$/) { at[$5] = NR; v[$5] = $6 } else nc++ }
+           END { for (c in at) print at[c] "\t" c "\t" v[c]; print 0 "\t-\t" nc + 0 }' "$log" 2>/dev/null | sort -t$'\t' -k1,1nr)
+  if [ -z "$since" ] && [ "$nc" -gt 0 ]; then
+    why="The $nc recorded verdicts name no commit: an auditor older than this version, or a report without its ## Audited line. Commit, then audit the commit. If this session began before this version of Orrery, restart it first: a running session may still hold the old auditor, whose report has no ## Audited line, and auditing again in it repeats this refusal."
+    return
+  fi
+  why="No auditor's verdict covers $1 at ${tip:0:12} (change ${id:0:12}). Compared:${seen:- nothing,} $skip older not compared, $nc naming no commit. A pass covers the whole change at the commit it names: audit ${tip}, and its report's ## Audited line must name it. It touches: $(branch_paths "$tip" | head -5 | tr '\n' ' ')"
+  if [ -n "$since" ] && git -C "$top" merge-base --is-ancestor "$since" "$tip" 2>/dev/null; then
+    why="$why Changed since ${since:0:12}: $(git -C "$top" diff --name-only "$since" "$tip" 2>/dev/null | head -5 | tr '\n' ' ')"
+  fi
 }
-blocking="The latest auditor ruled BLOCKING FINDINGS. Fix what it found and audit again;
-whether to open it anyway is the owner's to rule."
-unreadable="The latest auditor's verdict line is none of CLEAN, MINOR FINDINGS or BLOCKING
-FINDINGS, so it cannot be read as a pass. Audit again."
-owed="An auditor was spawned after the last verdict and none has arrived from it. It
-is still running, or it stopped without a verdict, or this session began before
-the verdict recorder was registered — a session older than the plugin update;
-restart it. Wait for the verdict, or audit again."
-# Refuses $1 unless the audits since $2 passed; $3 names that moment. One test a
-# line, so the mutation pass can take each one out.
-audited() {
-  local v why="No auditor has run in this session since then."
-  v="$(audit "$2")"
-  [ "$v" != pass ] || return 0
-  [ "$v" != fail ] || why="$blocking"
-  [ "$v" != unread ] || why="$unreadable"
-  [ "$v" != pending ] || why="$owed"
-  no_auditor "$1" "$3" "$why"
+# Appends to $why when the newest named auditor spawn is newer than the newest
+# verdict: a named auditor reports by message, which a session started before
+# this version does not record. The decision is not changed.
+named_note() {
+  awk -F'\t' '$3 == "Agent" && ($4 == "auditor" || $4 ~ /:auditor$/) {
+      if ($6 == "pass" || $6 == "fail" || $6 == "unread") v = NR; else if ($5 == "yes" && $6 == "ran") s = NR }
+    END { exit !(s > v) }' "$log" 2>/dev/null || return 0
+  why="$why A named auditor reports by message, which this version of Orrery records; in a session started before it, spawn the auditor without a name."
 }
-no_auditor() { # $1 = the act, $2 = since when, $3 = what the log shows
-  deny "$1 is where a change heads for main, and no passing audit stands in this
-session since $2. $3
+no_auditor() { # $1 = the act
+  named_note
+  deny "$1 is where a change heads for main, and no passing audit stands for it. $why
 
-Spawn the auditor agent against the plan, or the change's stated intent, and
-wait for its verdict: a pull request opens on CLEAN or MINOR FINDINGS.
+Spawn the auditor agent against the plan, or the change's stated intent, briefed
+with the commit's full id; it names that commit under ## Audited, and a pull
+request opens on CLEAN or MINOR FINDINGS.
 
 If the owner told you in this session to skip the audit, quote them:
 
@@ -428,51 +622,90 @@ read_log() {
   fi
   [ -r "$log" ] || log=""
 }
-# A lost pr-gate.tsv row shifts the next pull request's window, so a failed read
-# or write is said with its cause. The decision is made exactly as before.
-unkept() { printf 'process-guard: %s could not be %s:\n' "${state:-pr-gate.tsv}" "$1" >&2; sed 's/^/    /' <<<"$2" >&2; }
+
+# `--audited <branch>`: the answer above, said rather than enforced.
+if [ -n "$checking" ]; then
+  top="$(orrery_toplevel "$dir")"; read_log
+  if [ -z "$log" ]; then printf 'pass %s - -\n' "$checking"; echo "no call log is read here, so the gate passes it unread" >&2; exit 0; fi
+  verdict_for "$checking" "refs/heads/$checking"
+  if [ -z "$why" ]; then printf 'pass %s %s %s\n' "$checking" "$(change_id "refs/heads/$checking" | cut -c1-12)" "$(git -C "$top" rev-parse --short=12 "refs/heads/$checking")"; exit 0; fi
+  named_note
+  printf '%s\n' "$why"; exit 1
+fi
 
 # With a GitHub tracker the gated act is the pull request; without one, the
 # first push of a branch, below. One gated act per mode, never two on one state.
 pr="gh[[:space:]]+${ghflags}pr[[:space:]]+create\\b"
-prmatch="$(grep -oE "${pos}${pr}" <<<"$scan" | head -1 || true)"
+# Once per reading, `t`: the count, the line index and the head reader each
+# read one text, and the same act in both would count twice. A deny from either
+# reading ends the call; an act both find is gated once, by its branch. Not
+# indented, so its lines read as they did before there were two readings.
+for t in "${reads[@]}"; do
+prmatch="$(grep -obE "${pos}${pr}" <<<"$t" | head -1 || true)"; at="${prmatch%%:*}"; prmatch="${prmatch#*:}"
 if [ -n "$prmatch" ] && [ "$(orrery_tracker "$dir")" = github ]; then
   top="$(orrery_toplevel "$dir")"; read_log
-  # A waiver passes both halves, and is recorded before anything else — with the
-  # call log switched off, the auditor half below never runs, and a waiver
-  # recorded only there would pass unrecorded.
-  waived=""
-  if grep -q 'ORRERY_WAIVE=' <<<"$prmatch"; then waive "$prmatch" "gh pr create"; waived=1; fi
-  if [ -n "$top" ] && [ -z "$waived" ] && record_missing HEAD; then no_record "gh pr create" HEAD; fi
-  gitdir="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-  if [ -n "$log" ] && [ -n "$gitdir" ]; then
-    state="$(orrery_local_file pr-gate.tsv "$gitdir/orrery-pr-gate" "$dir" || true)"
-    fp="$(fingerprint)"
-    since=""
-    gate() { awk -F'\t' -v fp="$fp" '
-      NR == FNR { if ($6 == "ran") ran[$7] = 1; next }
-      $2 == fp && ($3 in ran) { s = $1 } END { print s }' "$log" "$state"; }
-    # Read again only to say why: the answer and awk's words must not mix.
-    [ ! -f "$state" ] || since="$(gate 2>/dev/null)" || unkept read "$(gate 2>&1 >/dev/null)"
-    [ -n "$waived" ] || audited "gh pr create" "$since" "its last pull request"
-    werr="$({ printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$fp" \
-        "$(jq -r '.tool_use_id // "-"' <<<"$input" 2>/dev/null || true)" >>"$state"; } 2>&1)" || unkept written "$werr"
+  # One gated act per call. The gate does not model the shell, so a call that
+  # opens two pull requests — two pods' at once, say — is refused, and each is
+  # opened by a command of its own, gated on its own branch.
+  if [ "$(grep -oE "${pos}${pr}" <<<"$t" | wc -l)" -gt 1 ]; then
+    deny "This command opens more than one pull request. Open one pull request per command, so each is gated on the branch it opens."
   fi
+  # A waiver passes both halves, and is noted before anything else — with the
+  # call log switched off, the auditor half below never runs, and a waiver
+  # noted only there would pass unrecorded.
+  if grep -q 'ORRERY_WAIVE=' <<<"$prmatch"; then waive "$prmatch" "gh pr create" "$at"; continue; fi
+  # Which branch it opens is named, never inferred: `--head <branch>` or
+  # `--head=<branch>` as the create's first argument — only spaces, tabs or a
+  # backslash-newline before it — a plain name, an `owner:` prefix dropped, then
+  # a space or the line's end. Anything else is refused. So is a call that spells
+  # a head flag anywhere else, before or after — `--head` as a word, quoted or
+  # escaped, or a group of lowercase short flags ending in H — since that may be
+  # the one the shell hands gh; and a call too long to read.
+  unread="The gate cannot tell which branch this pull request opens. The call spells a head flag more than once, or is too long to read. Name the branch once, as gh pr create --head <branch> …, or open the pull request in a call of its own. Text that mentions a head flag (--head, -H) goes in the body, through --body-file or a heredoc. A title that mentions one is reworded, or given through a heredoc, whose lines the gate does not read: --title \"\$(cat <<'EOF', the title on the next line, then EOF and )\" on lines of their own."
+  [ "${#t}" -le 65536 ] || deny "$unread"
+  n="$(grep -nE "${pos}${pr}" <<<"$t" | head -1 | cut -d: -f1)"; line="$(sed -n "${n}p" <<<"$t")"
+  grep -qE "${pos}${pr}" <<<"${line%%"$prmatch"*}$prmatch" || deny "$unread"
+  rest="${line#*"$prmatch"}"$'\n'"$(sed -n "$((n + 1)),\$p" <<<"$t")"
+  named=$'^([ \t]|\\\\\n)*--head([ \t]+|=)([A-Za-z0-9._/-]+:)?([A-Za-z0-9._/-]+)([ \t\n]|$)'
+  [[ "$rest" =~ $named ]] || deny "Open the pull request as gh pr create --head <branch> …, with --head first: the gate keys a pull request to the branch it names, never to the tree's, which a command can change before it runs. The branch is a plain name, outside quotes, with nothing glued to it."
+  head="${BASH_REMATCH[4]}"
+  [ "$(grep -oE "(^|[^A-Za-z0-9_-])[\"']*(--head([^A-Za-z0-9_-]|\$)|-[a-z]*H)" <<<"$t" | wc -l)" -eq 1 ] || deny "$unread"
+  case "$gated" in *" $head "*) continue ;; esac; gated="$gated$head "
+  cur="$(git -C "$top" symbolic-ref -q --short HEAD 2>/dev/null || true)"
+  ref="refs/heads/$head"
+  # A branch not in this clone has nothing to key to — not a record to ask for,
+  # nor a remote to compare with. With no tree, `git -C ""` would read the hook's.
+  [ -z "$top" ] || git -C "$top" rev-parse -q --verify "$ref^{commit}" >/dev/null || deny "$head is not a branch in this clone, so the gate has nothing to key the pull request to. Name a local branch: gh pr create --head <branch> …. A branch only on the remote is fetched and created here first (git fetch <remote> <branch>, then git branch <branch> <remote>/<branch>); a new one is created and committed to."
+  work=""; [ "$head" = "$cur" ] || work="${head//\//-}"
+  if [ -n "$top" ] && record_missing "$ref" "$work"; then no_record "gh pr create" "$ref"; fi
+  remote="$(git -C "$top" config "branch.$head.remote" 2>/dev/null || echo origin)"
+  there="$(git -C "$top" rev-parse -q --verify "refs/remotes/$remote/$head" 2>/dev/null || true)"
+  if [ -n "$there" ] && [ "$there" != "$(git -C "$top" rev-parse -q --verify "$ref" 2>/dev/null)" ]; then
+    deny "$head here is $(git -C "$top" rev-parse --short=12 "$ref" 2>/dev/null), but $remote/$head is ${there:0:12}; the pull request would open from the remote's. Push first, then open it."
+  fi
+  if [ -n "$log" ]; then verdict_for "$head" "$ref"; [ -z "$why" ] || no_auditor "gh pr create"; fi
 fi
+done
 
 # --- without a tracker, the first push of a branch ------------------------
 # A project with no tracker opens no pull request through `gh`, so the moment a
 # work leaves the machine is its branch's first push: no remote-tracking ref for
-# it yet, a remote that is a URL, or `-u` given. The audit counts from the
-# branch's first reflog entry, so no state file is kept. Later pushes pass — the
+# it yet, a remote that is a URL, or `-u` given. The verdict is read as for a
+# pull request, about the pushed branch's change. Later pushes pass — the
 # same gap as commits pushed after an audit. Not gated, and stated as lacking:
 # a push straight to the default branch. Read against the payload's tree even
 # for `git -C <path> push`; a remote-tracking ref left after its branch was
 # deleted on the remote reads as pushed; `push.default=upstream` naming another
 # branch is read as the same name.
 #
-# Prints the first local branch this push sends for the first time. $1 = the
-# push's own words, split on spaces with quoting not honoured.
+# Prints every local branch this push sends for the first time, one a line:
+# each is gated, since a verdict is about one branch's change. A push names its
+# branches: one sending to a branch with a refspec that is not plain — quoted,
+# `$`, a redirection glued on — that names no local branch, or that is `HEAD`,
+# and a push naming none, print `?`, which refuses. The tree's branch is never
+# the key, since a command before the push can change it. A redirection word and
+# its target are skipped. $1 = the push's own words, split on spaces with
+# quoting not honoured.
 first_push() {
   local w remote="" u=0 tags=0 skip=0 cur def src dst
   local -a words refs=()
@@ -491,6 +724,7 @@ first_push() {
       --all|--branches) while IFS= read -r src; do refs+=("$src"); done \
           < <(git -C "$top" for-each-ref --format='%(refname:short)' refs/heads) ;;
       -*) ;;
+      [0-9]'>'*|[0-9]'<'*|'>'*|'<'*|'&>'*) case "$w" in *'>'|*'<') skip=1 ;; esac ;;
       *) if [ -z "$remote" ]; then remote="$w"; else refs+=("$w"); fi ;;
     esac
   done
@@ -499,36 +733,61 @@ first_push() {
   def="${def#origin/}"; def="${def:-main}"
   [ -n "$remote" ] || remote="$(git -C "$top" config "branch.$cur.pushRemote" || git -C "$top" config remote.pushDefault \
     || git -C "$top" config "branch.$cur.remote" || echo origin)"
-  [ "${#refs[@]}" -gt 0 ] || { [ "$tags" = 0 ] || return 0; refs=(HEAD); }
+  [ "${#refs[@]}" -gt 0 ] || { [ "$tags" = 1 ] || echo '?'; return 0; }
   for w in "${refs[@]}"; do
+    # `:name` and a destination outside refs/heads (`refs/tags/v1`) send no
+    # branch. A source not a local branch's plain name fails the show-ref; a HEAD
+    # destination is refused, as the remote's HEAD reads as pushed already.
+    case "$w" in :*) continue ;; esac
     w="${w#+}"; src="${w%%:*}"; dst="${w#*:}"
-    [ "$src" != HEAD ] || src="$cur"
-    [ "$dst" != HEAD ] || dst="$src"
-    src="${src#refs/heads/}"
     case "$dst" in refs/heads/*) dst="${dst#refs/heads/}" ;; refs/*) continue ;; esac
-    git -C "$top" show-ref -q --verify "refs/heads/$src" || continue
+    src="${src#refs/heads/}"
+    [ "$dst" != HEAD ] || { echo '?'; continue; }
+    git -C "$top" show-ref -q --verify "refs/heads/$src" || { echo '?'; continue; }
     [ "$dst" != "$def" ] || continue
     # A URL for a remote has no remote-tracking ref, so it reads as first too.
     if [ "$u" = 1 ] || ! git -C "$top" rev-parse -q --verify "refs/remotes/$remote/$dst" >/dev/null; then
-      printf '%s' "$src"; return 0
+      printf '%s\n' "$src"
     fi
   done
 }
-pushmatch="$(grep -oE "${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}push\\b[^;&|]*" <<<"$scan" | head -1 || true)"
+# The push's words run to `;`, `|` or `&&`, so a branch after a redirection
+# (`2>&1 X`) is read and the next command is not. They start on the push's own
+# line, so a comment or an escaped backslash above it hides nothing, and a
+# backslash-newline after it continues them, joined as the shell joins it. Once
+# per reading, as for a pull request; a branch both readings send is gated once.
+push="${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}push\\b"
+for t in "${reads[@]}"; do
+pn="$(grep -nE "$push" <<<"$t" | head -1 | cut -d: -f1 || true)"; pushmatch=""
+[ -z "$pn" ] || pushmatch="$(sed -n "$pn,\$p" <<<"$t")"
+bsnl=$'\\\n'; pushmatch="${pushmatch//"$bsnl"/}"
+[ -z "$pushmatch" ] || pushmatch="$(grep -oE "${push}[^;|]*" <<<"${pushmatch%%$'\n'*}" | head -1 || true)"; pushmatch="${pushmatch%%&&*}"
 if [ -n "$pushmatch" ] && [ "$(orrery_tracker "$dir")" = none ] \
    && top="$(orrery_toplevel "$dir")" && [ -n "$top" ]; then
   read_log
+  # One push per call, as one pull request: a second is refused, not walked.
+  if [ "$(grep -oE "$push" <<<"$t" | wc -l)" -gt 1 ]; then
+    deny "This command runs more than one git push. Push one command per call, so each branch is gated on its own."
+  fi
   # The words after the matched head: `push` can also sit in `-c push.default=…`
   # or in a `-C` path before it.
-  head="$(grep -oE "${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}push\b" <<<"$pushmatch" | head -1 || true)"
-  first="$(first_push "${pushmatch#"$head"}" || true)"
-  if [ -n "$first" ]; then
-    if grep -q 'ORRERY_WAIVE=' <<<"$pushmatch"; then waive "$pushmatch" "git push"; exit 0; fi
-    # On the main checkout a branch is its own work, checked out or not.
-    work=""
-    [ "$top" != "$(orrery_main "$dir")" ] || work="${first//\//-}"
-    if record_missing "refs/heads/$first" "$work"; then no_record "git push" "the pushed branch $first"; fi
-    fp="$(fingerprint)"
-    [ -z "$log" ] || audited "git push" "$(orrery_born "$first" "$top")" "branch $first began"
+  head="$(grep -oE "$push" <<<"$pushmatch" | head -1 || true)"
+  sent="$(first_push "${pushmatch#"$head"}" || true)"
+  if [ -n "$sent" ]; then
+    if grep -q 'ORRERY_WAIVE=' <<<"$pushmatch"; then waive "$pushmatch" "git push" "$(grep -obE "$push" <<<"$t" | head -1 | cut -d: -f1)"; continue; fi
+    if grep -qx '?' <<<"$sent"; then
+      deny "This push names a branch the gate cannot read, or one that does not exist here. Name the branch: git push -u <remote> <branch>, one plain name that exists before the push, outside quotes and with nothing glued to it — never HEAD, and never no branch at all, which the gate cannot key. A tag goes as refs/tags/<tag>."
+    fi
+    cur="$(git -C "$top" symbolic-ref --short -q HEAD || true)"
+    while IFS= read -r first <&3; do
+      case "$gated" in *" $first "*) continue ;; esac; gated="$gated$first "
+      # A linked tree's own branch is that tree's work; any other branch is its own.
+      work=""
+      [ "$top" != "$(orrery_main "$dir")" ] && [ "$first" = "$cur" ] || work="${first//\//-}"
+      if record_missing "refs/heads/$first" "$work"; then no_record "git push" "the pushed branch $first"; fi
+      [ -z "$log" ] || { verdict_for "$first" "refs/heads/$first"; [ -z "$why" ] || no_auditor "git push"; }
+    done 3<<<"$sent"
   fi
 fi
+done
+[ -z "$waived" ] || record_waivers

@@ -220,9 +220,9 @@ hj="$here/hooks.json"
 # entry once per matching hook, so a second call-log hook on one entry would make
 # this two lines and the comparison red with identical matchers — a false red.
 pre_m="$(jq -r '.hooks.PreToolUse[]  | select(any(.hooks[]; .command | test("call-log"))) | .matcher' "$hj" 2>/dev/null)"
-# The verdict's own registration, on `SubagentHandback` alone, is not one of the
-# pair and is left out.
-post_m="$(jq -r '.hooks.PostToolUse[] | select(any(.hooks[]; .command | test("call-log"))) | .matcher | select(. != "^SubagentHandback$")' "$hj" 2>/dev/null)"
+# The verdict's own registration, on `SubagentHandback` and `SendMessage`, is not
+# one of the pair and is left out.
+post_m="$(jq -r '.hooks.PostToolUse[] | select(any(.hooks[]; .command | test("call-log"))) | .matcher | select(. != "^(SubagentHandback|SendMessage)$")' "$hj" 2>/dev/null)"
 if [ -n "$pre_m" ] && [ "$pre_m" = "$post_m" ]; then
   ok "the PreToolUse and PostToolUse registrations watch the same tools"
 else
@@ -410,6 +410,110 @@ log="$(fresh v5)"; run "$log" "$(stop critic $'## Verdict\nCLEAN')"; run "$log" 
 [ ! -s "$log" ] && ok "another agent's verdict is not recorded" || bad "another agent's verdict is not recorded" "$(cat "$log")"
 log="$(fresh v6)"; run "$log" "$(stop $'x\tauditor' $'## Verdict\nCLEAN')"
 [ ! -s "$log" ] && ok "a type with a tab in it is not taken for the auditor" || bad "a type with a tab in it is not taken for the auditor" "$(cat "$log")"
+
+# --- a named auditor, known by its spawn and read from its message -----------
+# A named spawn's hooks carry its name as `agent_type`. Its spawn's result
+# carries the id they carry, which binds the id's hash to the spawn type.
+nid=asecond-look-0f1e2d3c4b5a6978
+nc40=89abcdef0123456789abcdef0123456789abcdef
+spawn() { # $1 = hook event, $2 = spawn type, $3 = agent id
+  jq -cn --arg e "$1" --arg t "$2" --arg i "$3" '{session_id:"abc-123",hook_event_name:$e,tool_name:"Agent",tool_use_id:"tu_n",
+    tool_input:{subagent_type:$t,name:"second-look",prompt:"a private brief"},tool_response:{agentId:$i,agent_type:$t,name:"second-look",status:"teammate_spawned"}}'
+}
+msg() { # $1 = agent type, $2 = agent id or "", $3 = to, $4 = message
+  jq -cn --arg t "$1" --arg i "$2" --arg to "$3" --arg m "$4" \
+    '{session_id:"abc-123",hook_event_name:"PostToolUse",tool_name:"SendMessage",agent_type:$t,tool_input:{to:$to,message:$m}} + (if $i == "" then {} else {agent_id:$i} end)'
+}
+stop_as() { jq -cn --arg t "$1" --arg i "$2" --arg m "$3" '{session_id:"abc-123",hook_event_name:"SubagentStop",agent_type:$t,agent_id:$i,last_assistant_message:$m}'; }
+reg_of() { printf '%s/agents.tsv' "${1%/*}"; }
+nh="$(printf '%s' "$nid" | shasum -a 256 2>/dev/null | cut -c1-16)"; [ -n "$nh" ] || nh="$(printf '%s' "$nid" | sha256sum | cut -c1-16)"
+log="$(fresh n1)"; run "$log" "$(spawn PreToolUse orrery:auditor "$nid")"
+[ ! -e "$(reg_of "$log")" ] && ok "a named spawn's call registers nothing, even with a response" || bad "a named spawn's call registers nothing" "$(cat "$(reg_of "$log")")"
+run "$log" "$(spawn PostToolUse orrery:auditor "$nid")"
+eq_v "a named spawn that ran registers four fields, the id hashed, the class" "4 auditor $nh" "$(awk -F'\t' '{ print NF, $4, substr($3, 1, 16) }' "$(reg_of "$log")")"
+grep -qE 'second-look|0f1e2d3c|private' "$log" "$(reg_of "$log")" && bad "no name, id or brief is kept" "$(cat "$log" "$(reg_of "$log")")" || ok "no name, id or brief is kept"
+run "$log" "$(msg second-look "$nid" main $'## Verdict\nCLEAN\n\n## Audited\n'"$nc40")"
+eq_v "a registered named auditor's CLEAN by message to main is a pass row with its commit" "Agent auditor $nc40 pass $nh" "$(vrow "$log")"
+run "$log" "$(stop_as second-look "$nid" $'## Verdict\nBLOCKING FINDINGS')"
+eq_v "and its final text on stop is a row" "Agent auditor - fail $nh" "$(vrow "$log")"
+grep -q second-look "$log" && bad "the name never reaches the verdict rows" "$(cat "$log")" || ok "the name never reaches the verdict rows"
+log="$(fresh n2)"; run "$log" "$(spawn PostToolUse general-purpose "$nid")"
+run "$log" "$(msg auditor "$nid" main $'## Verdict\nCLEAN')"; run "$log" "$(stop_as auditor "$nid" $'## Verdict\nCLEAN')"
+eq_v "a named general-purpose typed auditor by its name, registered other, writes nothing" "other 1" "$(cut -f4 "$(reg_of "$log")") $(wc -l < "$log" | tr -d ' ')"
+log="$(fresh n3)"; run "$log" "$(msg orrery:auditor a9f3 main $'## Verdict\nMINOR FINDINGS')"
+eq_v "an unregistered id typed orrery:auditor still writes its row" "Agent orrery:auditor - pass a9f3" "$(vrow "$log")"
+log="$(fresh n4)"; run "$log" "$(spawn PostToolUse auditor "$nid")"; run "$log" "$(msg x "$nid" team-lead $'## Verdict\nCLEAN')"
+run "$log" "$(msg auditor "" main $'## Verdict\nCLEAN')"; run "$log" "$(msg x "$nid" main 'Delivering the report.')"
+eq_v "to another address, with no agent id, or with no heading: nothing, and no ran row" "1 ran" "$(wc -l < "$log" | tr -d ' ') $(cut -f6 "$log")"
+log="$(fresh n6)"; run "$log" "$(spawn PostToolUse $'x:audi\ttor' "$nid")"
+eq_v "a named spawn typed with a tab inside auditor registers as other" "other" "$(cut -f4 "$(reg_of "$log")")"
+msg="$(cd "$tmp/n6" && env -u CLAUDE_PROJECT_DIR bash "$hook" --purge 2>&1)"
+[ -f "$(reg_of "$log")" ] && [ ! -s "$(reg_of "$log")" ] && grep -q "purged 1 lines from .*agents.tsv" <<<"$msg" \
+  && ok "--purge empties the registry too, and says so" || bad "--purge empties the registry too" "$msg"
+log="$(fresh n5)"; mkdir -p "${log%/*}"; for i in $(seq 1 100); do printf 'T\tfp\t%064d\tother\n' "$i"; done > "$(reg_of "$log")"
+( cd "$tmp/n5" && ORRERY_CALL_LOG_MAX=4096 CLAUDE_PROJECT_DIR="$tmp/n5" bash "$hook" <<<"$(spawn PostToolUse auditor "$nid")" >/dev/null 2>&1 )
+eq_v "the registry is trimmed by bytes like the log, the new row kept" "yes auditor" \
+  "$([ "$(wc -c < "$(reg_of "$log")")" -le 4096 ] && echo yes) $(tail -1 "$(reg_of "$log")" | cut -f4)"
+
+# --- the commit it audited, in field 5, and nothing else of that section ------
+# The gate binds the verdict to this commit's change. One case per spelling the
+# auditor may use, and one per thing that must not pass as an id.
+h40=0123456789abcdef0123456789abcdef01234567 h64=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+f5() { # $1 = text of the Audited section; prints field 5 of the row it writes
+  local l; l="$(fresh "f5.$RANDOM$RANDOM")"
+  run "$l" "$(stop auditor $'## Verdict\nCLEAN\n\n'"$1"$'\n\n## Plan conformance\nmet, /Users/someone/secret')"
+  awk -F'\t' '{ print $5 }' "$l" 2>/dev/null; grep -q someone "$l" 2>/dev/null && echo LEAK
+}
+eq_v "the audited commit is field 5" "$h40" "$(f5 $'## Audited\n'"$h40")"
+eq_v "a bolded heading, the id on its line, in backticks" "$h40 $h40" "$(f5 $'**## Audited**\n`'"$h40"'`') $(f5 "## Audited: **$h40**")"
+eq_v "a short id and a SHA-256 id are kept" "0123abc $h64" "$(f5 $'## Audited\n0123abc') $(f5 $'## Audited\n'"$h64")"
+eq_v "no section, none, too short, too long, upper case, a range" "- - - - - -" \
+  "$(f5 '') $(f5 $'## Audited\nnone') $(f5 $'## Audited\n0123ab') $(f5 $'## Audited\n'"${h64}0") $(f5 $'## Audited\n'"$(tr a-f A-F <<<"$h40")") $(f5 $'## Audited\n'"$h40..$h40")"
+tpl="$(awk '/## Audited/ { getline; sub(/^[[:space:]]+/, ""); print; exit }' "$here/../agents/auditor.md")"
+eq_v "the unfilled template line, a word before the id, an id after a section's first line" "- - -" \
+  "$(f5 "## Audited"$'\n'"${tpl:-[}") $(f5 $'## Audited\ncommit '"$h40") $(f5 $'## Audited\nnone\n\n'"$h40")"
+# Only the id is kept when the auditor adds a note after it: the note never
+# reaches the log, and a tab after the id cannot forge the fields that follow.
+eq_v "an id with a note after it, a path in the note" "$h40" "$(f5 $'## Audited\n'"$h40 (base $h64; /Users/someone/secret)")"
+log="$(fresh f5t)"; run "$log" "$(stop auditor $'## Verdict\nCLEAN\n## Audited\n'"$h40"$'\tpass\tforged')"
+eq_v "a tab after the id: the id, and still seven fields" "7 $h40 pass" "$(awk -F'\t' '{ print NF, $5, $6 }' "$log")"
+# A real report that was recorded with no commit: a note after the id, and the
+# id again on a later heading.
+h40b=af9b9e8562f0c76272b005606f119a6c9b5e1a80
+eq_v "the live report: a note on the id's line, the id again on a later heading" "$h40b" \
+  "$(f5 $'## Audited\n'"$h40b (base e1f5fbccdb90ae9a8f6243ccfb1d6dfe6d6016d7; the worktree HEAD is the same commit, …)"$'\n...\n## Audited '"$h40b"$'\n\nMINOR FINDINGS')"
+eq_v "an empty first section, the next one's id, past another heading; the id on its heading" "$h40 $h40 $h40" \
+  "$(f5 $'## Audited\n\n## Audited\n'"$h40") $(f5 $'## Audited\n## Scope\nall of it\n## Audited '"$h40") $(f5 "**## Audited:** \`$h40\` (the brief's ref)")"
+# The first section decides: a later `## Audited` the report merely quotes —
+# from the brief, a finding or a code block — never stands in for it.
+eq_v "none, a word, a malformed id, each before a later heading with an id" "- - -" \
+  "$(f5 $'## Audited\nnone\n\n## Audited '"$h40") $(f5 $'## Audited\nsee below\n\n## Audited\n'"$h40") $(f5 $'## Audited\n`'"$h40"$'`,\n\nthe brief said: ## Audited '"$h64"$'\n## Audited '"$h64")"
+eq_v "an id in a code block after the real section" "$h40" "$(f5 $'## Audited\n'"$h40"$'\n\n## Findings\n```\n## Audited '"$h64"$'\n```')"
+# An awk that dies leaves `-`, never an empty field 5.
+mkdir -p "$tmp/deadawk"; printf '#!/bin/sh\ncase "$*" in *Audited*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v awk)" > "$tmp/deadawk/awk"; chmod +x "$tmp/deadawk/awk"
+log="$(fresh f5d)"; PATH="$tmp/deadawk:$PATH" run "$log" "$(stop auditor $'## Verdict\nCLEAN\n## Audited\n'"$h40")"
+eq_v "a reader that dies records -" "7 - pass" "$(awk -F'\t' '{ print NF, $5, $6 }' "$log")"
+log="$(fresh f5x)"; run "$log" "$(handback auditor $'## Verdict\nCLEAN\n## Audited\n'"$h40")"
+eq_v "a handed-back report names it too, one row" "1 $h40" "$(wc -l < "$log" | tr -d ' ') $(awk -F'\t' '{ print $5 }' "$log")"
+log="$(fresh f5i)"; run "$log" "$(handback auditor $'  ## Verdict\n  MINOR FINDINGS\n\n  ## Audited\n\t'"$h40 (base $h64)"$'\n\n  ## Audited '"$h64")"
+eq_v "a handed-back report with its lines indented" "pass $h40" "$(awk -F'\t' '{ print $6, $5 }' "$log")"
+log="$(fresh f5j)"; run "$log" "$(handback auditor $'  ## Verdict\n  CLEAN\n  ## Audited '"$h64")"
+eq_v "an indented heading carrying the id" "$h64" "$(awk -F'\t' '{ print $5 }' "$log")"
+
+# --- verdicts outlive the trim ----------------------------------------------
+# The log is halved by bytes, and a busy session fills it in hours while a pod
+# waits overnight for its landing. The newest 200 verdict rows of the dropped
+# half are carried in front of the kept half, in time order.
+log="$(fresh keep)"; mkdir -p "$(dirname "$log")"
+{ for i in $(seq 1 250); do printf 'T%03d\tfp\tAgent\tauditor\t%s\tpass\tv%d\n' "$i" "$h40" "$i"; done
+  for i in $(seq 1 300); do printf 'T9\tfp\tBash\t-\tno\tcall\tfiller-%d-%s\n' "$i" "$h64"; done; } > "$log"
+before="$(wc -c < "$log" | tr -d ' ')"
+( cd "$tmp/keep" && ORRERY_CALL_LOG_MAX=40000 CLAUDE_PROJECT_DIR="$tmp/keep" bash "$hook" <<<"$bash_payload" >/dev/null 2>&1 )
+kept="$(awk -F'\t' '$6 == "pass" { print $7 }' "$log" | tr '\n' ' ')"
+eq_v "the newest 200 verdicts survive the trim, oldest first" "v51 v250 200" \
+  "$(awk '{ print $1 }' <<<"$kept") $(awk '{ print $NF }' <<<"$kept") $(wc -w <<<"$kept" | tr -d ' ')"
+[ "$(wc -c < "$log" | tr -d ' ')" -lt "$before" ] && [ "$(head -201 "$log" | tail -1 | cut -f6)" = call ] \
+  && ok "and the rest is still halved, verdicts first" || bad "and the rest is still halved, verdicts first" "$(head -c 300 "$log")"
 
 printf '\n%s cases, %s passing, %s failing\n' "$((pass + fail))" "$pass" "$fail"
 [ "$fail" -eq 0 ]
