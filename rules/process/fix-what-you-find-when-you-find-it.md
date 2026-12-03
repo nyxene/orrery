@@ -1,7 +1,7 @@
 ---
 rule: a defect you find is fixed in the same change, at whatever size it turns out to be — the only thing deferred is code outside this repository
 scope: process
-evidence: "a cheap, adjacent review finding was reflex-filed as debt instead of folded into the same PR; the same reflex later auto-filed a correctness-critical finding, deferring an output known to be wrong; a third time, a tool reporting a released file as free to change was found mid-task and offered as an issue rather than fixed"
+evidence: "a cheap, adjacent review finding was reflex-filed as debt instead of folded into its PR; the same reflex later auto-filed a correctness-critical finding, deferring output known to be wrong; a third time, a tool reporting a released file as free to change was found mid-task and offered as an issue"
 ---
 
 Something that is **wrong** — a wrong answer, a check that cannot fire, a claim
@@ -52,7 +52,7 @@ substantially, that is a fact for the report, not a reason to stop.
 
 **Related:** the rule that every merge is recorded in an issue is the other
 half — it says a record must exist, this one says the record is not where the
-work goes to wait. The rule that every task also pays two debts governs
-the pool of things already filed; this one governs what is allowed to enter it,
-and a defect you found today is not one of them. Canon §2 draws the other boundary —
+work goes to wait. The `debt` skill files what the owner chose to defer; this
+rule governs what may be offered for that, and a defect you found today is not
+one of them. Canon §2 draws the other boundary —
 a defect is not a drive-by refactor, and a refactor is not a defect.

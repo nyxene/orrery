@@ -1,6 +1,6 @@
 ---
 name: plan
-description: "Produce a plan someone else can execute, checked by as many independent agents as the stake earns — none, a critic, or a critic and an architect in parallel until APPROVE. Use before any change, including a one-line one: it prices the work, and a one-file fix whose approach is obvious spends no checker. Not for building (use `build`)."
+description: Produce a plan someone else can execute, checked by as many independent agents as the stake earns — none, a critic, or a critic and an architect. Not for building (use `build`). Use before any change, including a one-line one — it prices the work, and an obvious one-file fix spends no checker.
 argument-hint: "[--interactive] [--deliberate] <task description>"
 ---
 
@@ -136,12 +136,16 @@ the absence of a spike is a claim like any other.
 ## The pass
 
 **A Goal marked `Not agreed` stops the work at the plan, on every route,
-`inline` included.** `frame` took that reading while the owner was away, and a
+`inline` included.** `frame` took that reading without the owner's yes, and a
 reading is not consent to build (Canon §1): put the plan to the owner, naming the
 Goal as unagreed, and build only on their yes.
 
-1. **Draft into the work's item, here, in this session**, keeping the Goal and
-   Out of scope `frame` already wrote there. The drafting is not an agent — the
+Invoke `frame` first only when the item has no `## Goal`. A `Not agreed` Goal is
+planned, not re-framed: `frame` runs again in this session only if the owner has
+answered since.
+
+1. **Draft into the work's item, here, in this session**, keeping the
+   Goal, Out of scope and Assumptions `frame` already wrote there. The drafting is not an agent — the
    checkers are. **Open it with the route, the mode and the attempt**, because
    what it must contain depends on them: `item-format.md` says what, section by section. An
    Assumption marked VERIFIED with no command beside it is a finding — the
@@ -162,8 +166,9 @@ Goal as unagreed, and build only on their yes.
 ## The re-review — only what moved
 
 A non-APPROVE verdict revises the plan, it does not restart the pass: read
-`re-review.md` beside this skill first. **Two iterations, then stop** and hand
-the owner the best version with what the critic will not pass.
+`re-review.md` beside this skill first. **Two iterations, then go on**, not to
+the owner — a REVISE to §Ship, a REJECT to a spike or a second attempt;
+`re-review.md` says how.
 
 **Before drafting, read the item's `Attempt:`.** Attempt 2 says so in the
 draft; attempt 3 is not written — two plans for one work means planning is not
@@ -191,10 +196,13 @@ owes is one line naming the decision and why the route was inline, then the same
   orchestrates and writes none of the plan's code: `build`'s agents implement
   it, and its audit gate spawns `auditor` against this plan before the pull
   request, where the code host has one, or the push. No route skips
-  `auditor`, `inline` included — there this session spawns it itself. Where
-  the project keeps a call log, `hooks/process-guard.sh` refuses `gh pr create`
-  until its verdict passes — a branch's first `git push` where the project has
-  no tracker; only the owner's quoted word, as `ORRERY_WAIVE`, gets past.
+  `auditor`, `inline` included — there this session commits, then spawns it
+  on that commit's id. Where the project declares `"guards": "strict"` and
+  keeps a call log, `hooks/process-guard.sh` refuses
+  `gh pr create --head <branch>` (the branch named first) until a verdict
+  about that change passes — a branch's first `git push <remote> <branch>`
+  where the project has no tracker; only the owner's quoted word, as `ORRERY_WAIVE`,
+  gets past.
 - A feature of several tasks is the exception: its planning work stops at its
   own landing and builds no task (`item-format.md`).
 - *(--interactive only)*: ask first — approve / request changes / reject.

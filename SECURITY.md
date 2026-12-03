@@ -3,14 +3,18 @@
 ## Why this file is not boilerplate here
 
 Orrery installs shell hooks that run before every Bash call in your sessions,
-and a deny-list that decides which commands are refused. A defect in either is
+and a deny-list that decides which commands are refused. The hooks refuse only
+in a project that declares `"guards": "strict"`. A defect in either is
 not a bug in a library you call — it is a change to what an agent is allowed to
 do on your machine. Please treat findings accordingly.
 
 The classes that matter most:
 
-- **A guard bypass.** A command that removes files outside the session
-  scratchpad, or performs a destructive git operation, and is not refused.
+- **A guard bypass.** In a project that declares `"guards": "strict"`, a
+  command that removes files outside the session scratchpad, or performs a
+  destructive git operation, and is not refused. Without that setting nothing
+  is refused, by design — unless a strict project is read as not strict, which
+  is a bypass too.
 - **A loader that executes untrusted content.** The canon and rule loaders read
   markdown; anything that turns that content into execution is serious.
 - **Residue in a shipped file.** A credential, a private path, or customer data

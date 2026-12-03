@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Prove a completion claim before making it. Invoke before saying anything passes, is fixed, is done, or is ready — and before committing, pushing, or opening a PR. Turns "should work" into a command that was actually run, with its output read. Not for finding a cause when something is broken — that is `diagnose`, which builds a command that goes red before any theory.
+description: Prove a completion claim, not a "should work", with a command actually run and its output read. Not for finding a cause when something is broken — that is `diagnose`. Invoke before saying anything passes, is fixed, is done, or is ready — and before committing, pushing, or opening a PR.
 argument-hint: "[the claim you are about to make]"
 ---
 

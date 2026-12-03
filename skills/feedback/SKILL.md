@@ -1,6 +1,6 @@
 ---
 name: feedback
-description: Report friction with the tooling itself — a guard that refused something reasonable, a skill that fired wrongly, a rule whose advice was wrong. Invoke on "feedback", "report this", "the guard is wrong", "this skill misfired", or the moment you notice yourself working around Orrery rather than with it. Hands you a prefilled link to the product tracker and files nothing itself.
+description: Report friction with Orrery itself — a guard refusing something reasonable, a skill firing wrongly, a rule with wrong advice. Gives a prefilled link and files nothing itself. Invoke on "feedback", "report this", "the guard is wrong", "this skill misfired", or when you are working around Orrery.
 argument-hint: "[what misbehaved, in one line]"
 ---
 
@@ -30,7 +30,7 @@ and the next person writes the same workaround. That is the gap this closes.
 
 - **The tooling behaved correctly and you disliked it.** A refusal you disagree
   with is a conversation, not a defect. Say so directly instead.
-- **A problem in the host project.** That belongs in the host's own tracker, or its debt register.
+- **A problem in the host project.** That is fixed there, or reported in the host's own tracker — its debt register only on the owner's word.
 - **Something you can fix here and now.** Fix it. A report is for what you
   cannot reach from where you are.
 

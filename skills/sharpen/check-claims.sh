@@ -145,7 +145,7 @@ check_count() { # $1 = what, $2 = expected, $3 = regex capturing the stated numb
 check_count "skills"     "$n_skills" '(eleven|ten|twelve|thirteen|fourteen|[0-9]+) skills'
 check_count "rules"      "$n_rules"  '[0-9]+ rules'
 check_count "agents"     "$n_agents" '(three|four|five|[0-9]+) agents'
-check_count "hooks"      "$n_hooks"  '(four|five|six|seven|eight|nine|[0-9]+) hooks'
+check_count "hooks"      "$n_hooks"  '(four|five|six|seven|eight|nine|ten|eleven|[0-9]+) hooks'
 check_count "deny rules" "$n_deny"   '[0-9]+ deny rules'
 
 # --- 3. The manifest ships every skill --------------------------------------

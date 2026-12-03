@@ -9,6 +9,9 @@
 # has its own suite now: `hooks/agent-guard.test.sh`. The loops both files use
 # live in `hooks/guard-test-lib.sh`.
 set -uo pipefail
+# This suite proves what the hook does where a project asked for the strict mode;
+# what it does with no setting is `hooks/guards-mode.test.sh`.
+export ORRERY_GUARDS=strict
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 guard="$here/bash-guard.sh"
@@ -153,6 +156,27 @@ h=""
 [ "$(printf '@@ -1,3 +1,3 @@ x\n@@ -40 +41,2 @@\n' | changed_lines | tr '\n' ' ')" = "1 2 3 41 42 " ] || h="$h ranges"
 if [ -z "$h" ]; then printf '\033[32m✓\033[0m the changed-line parser reads every hunk-header form\n'
 else printf '\033[31m✗\033[0m the changed-line parser misreads:%s\n' "$h"; trap_fails=$((trap_fails + 1)); fi
+
+# The order the mutation pass runs the corpus in. It may move a case, never drop
+# or repeat one: a lost case is a kill nobody tries, and the verdict depends on
+# the set being whole. Plain, it is the file; with killers alone, every line
+# once, the newest killer first; with coverage too, every line once, the
+# killers that reach the line first, newest first, then the rest of the
+# coverage in file order; split in two, the halves are that list. The killers
+# read 7, 3, 9, 7, so newest-first and oldest-first differ.
+h=""; whole="$(awk '{ print NR "\t" $0 }' "$CASES")"
+[ "$(corpus_order)" = "$whole" ] || h="$h plain"
+printf '7\n3\n9\n7\n' > "$tmp.k"
+o="$(STOP_AT_FIRST=1 KILLERS="$tmp.k" FIRST_CASES="5 9 3" corpus_order)"
+[ "$(sort -n <<<"$o")" = "$whole" ] || h="$h set"
+[ "$(cut -f1 <<<"$o" | head -3 | tr '\n' ' ')" = "9 3 5 " ] || h="$h first"
+[ "$(STOP_AT_FIRST=1 KILLERS="$tmp.k" FIRST_CASES="5 9 3" PART=first corpus_order; \
+     STOP_AT_FIRST=1 KILLERS="$tmp.k" FIRST_CASES="5 9 3" PART=rest corpus_order)" = "$o" ] || h="$h halves"
+o="$(STOP_AT_FIRST=1 KILLERS="$tmp.k" corpus_order)"
+[ "$(sort -n <<<"$o")" = "$whole" ] || h="$h killers-set"
+[ "$(cut -f1 <<<"$o" | head -3 | tr '\n' ' ')" = "7 9 3 " ] || h="$h killers"
+if [ -z "$h" ]; then printf '\033[32m✓\033[0m the mutation order runs every case once, likeliest killers first\n'
+else printf '\033[31m✗\033[0m the mutation order is wrong:%s\n' "$h"; trap_fails=$((trap_fails + 1)); fi
 
 if [ "${1:-}" != "--mutate" ]; then
   [ "$fails" -eq 0 ] && [ "$trap_fails" -eq 0 ] || exit 1

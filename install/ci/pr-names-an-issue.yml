@@ -8,8 +8,10 @@
 #
 # ## Why a workflow and not a hook
 #
-# Orrery ships a hook that refuses `gh pr create` until the work's record is
-# committed, and that hook sees every command a session types. It cannot see a
+# Orrery ships a hook that, where the project declares `"guards": "strict"`,
+# refuses `gh pr create` until the work's record is written — and committed,
+# where the project commits its records. That hook sees every command a session
+# types, and with no such setting refuses nothing. Either way it cannot see a
 # pull request opened in the browser, and it cannot see a merge. GitHub
 # closes an issue named by `Closes #N` server-side, after the button, from an
 # event no local hook is present for — and on a project that lands work through

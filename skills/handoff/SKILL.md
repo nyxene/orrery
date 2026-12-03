@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Carry session residue across a context reset. Invoke when you learn something the next session would otherwise rediscover the hard way — a dead end, a half-applied change, a decision the diff does not show — and when picking work back up. Writes .orrery/work/<work>/handoff.md in the work's own tree.
+description: Carry session residue across a context reset. Invoke when you learn something the next session would otherwise rediscover the hard way — a dead end, a half-applied change, a decision the diff does not show — and when picking work back up. Writes .orrery/work/<work>/handoff.md.
 argument-hint: "[resume] — omit to write a handoff; 'resume' to pick one up"
 ---
 
@@ -15,8 +15,10 @@ That is the whole payload. Failed approaches evaporate on a context reset, and
 the next session walks into the same wall at full speed, with full confidence,
 because nothing tells it the wall is there.
 
-**You are usually invoked by the reset itself.** `hooks/handoff-prompt.sh` stops
-the first compaction of a session and asks for this, because for a long time
+**Under `"guards": "strict"` you are usually invoked by the reset itself.**
+There, and only there, `hooks/handoff-prompt.sh` stops the first compaction of a
+session and asks for this; without that setting a compaction proceeds and
+invoking this is the person's or yours. The hook exists because for a long time
 nothing triggered it at all: the trigger lived in this file's `description`,
 which is read by someone already looking for it, and the session that most needs
 a handoff is the one with no room left to notice. The hook fires once, so the
@@ -26,7 +28,8 @@ time, and `resume` is always invoked by hand.
 ## Where it goes
 
 **`.orrery/work/<work>/handoff.md`, in the work's own tree** — `<work>` is the
-worktree's name, or the branch on the main checkout. One file per
+worktree's name, or the branch on the main checkout; in an isolated agent's
+`agent-*` worktree on a branch it created, that branch, `/` as `-`. One file per
 piece of work, replaced each time, and deleted when the work closes:
 `skills/build/record.sh write --final` and every `record.sh close` remove it.
 
@@ -35,14 +38,14 @@ piece of work, replaced each time, and deleted when the work closes:
 | Costs nothing until needed | Nothing loads it; `resume` reads it deliberately |
 | Cannot go stale unnoticed | Closing the work deletes it, so a handoff that exists is for open work |
 | Scoped automatically | It sits beside the work's record, in the tree the work happens in |
-| Travels with the branch | Committed with the work by default, it survives the machine and reaches whoever picks the branch up |
+| Outlives its worktree | Kept on this machine by default, with a copy beside the main checkout; where the project commits its records it travels with the branch and reaches whoever picks it up |
 | Needs no tracker | It is a file, so a project with no tracker, or one at work that uses none, has the same handoff |
 
-It is committed like the rest of `.orrery/work/` unless the project ignores that
-directory in its own `.gitignore` — then it is in no branch, and a hook copies it,
-each time it is written, to the main checkout's `.orrery/local/work/`, where it
-outlives its worktree. Committed, it is never merged: the record deletes
-it before the final push.
+Like the rest of `.orrery/work/` it stays on this machine by default: it is in
+no branch, and a hook copies it, each time it is written, to the main checkout's
+`.orrery/local/work/`, where it outlives its worktree. Where the project commits
+its records — `"records": "committed"` in its settings — it is committed with the
+work, and never merged: the record deletes it before the final push.
 
 ### Finding it
 
@@ -54,9 +57,17 @@ be left to memory. In order, stopping at the first that answers:
    main checkout. One result is the answer; several mean you have to pick, so
    print each with its work's name rather than guessing.
 3. **The archive.** `ls .orrery/local/work/*/handoff.md` from the main checkout,
-   where the project ignores `.orrery/work/`. One whose worktree is gone is
+   where records are kept out of git. One whose worktree is gone is
    history, not work to resume: say so, and resume it only on the owner's word.
 4. **Ask.** Cheaper than resuming the wrong work.
+
+**No handoff, but files under `progress/`?** A session that died — no
+connection, no battery, no tokens — wrote none. Run the same three listings with
+`progress/*.md` in place of `handoff.md`. Found in a tree, they are work to
+resume, from step 2 of `resume` below. Found only in the archive — the worktree
+gone, or its work no longer holding a `progress/` folder — they are history:
+closing a work deletes the folder in the tree and leaves the archived copy. Say
+so, and resume from it only on the owner's word.
 
 **Nothing to hand off?** The test is whether the work closes. Name what is
 outstanding and what would finish it; if you cannot, there was no work to hand
@@ -90,8 +101,9 @@ while the code moves underneath it, and a line number is the first thing to rot.
 
 ### Redact before writing
 
-The file is committed and pushed with the work — remote, permanent in history,
-and readable by anyone who can read the repository. Section 1 asks for concrete state, and concrete
+Where the project commits its records the file is pushed with the work — remote,
+permanent in history, and readable by anyone who can read the repository — and
+the copy beside the main checkout is kept either way. Section 1 asks for concrete state, and concrete
 state is exactly where a token, a connection string or a customer's data gets
 pasted without anyone deciding to.
 
@@ -141,7 +153,15 @@ of the dead end survives; one planned for later often is not written at all.
 1. Read the file found above. There is only ever one per piece of work; git
    history holds the earlier ones, and they stay unread.
 
-2. **Verify before trusting it.** A handoff describes a past state, and the
+2. **Then the subagents' progress files**, `.orrery/work/<work>/progress/*.md`
+   beside it, or in the archive where the handoff was found there. Each holds
+   what one subagent had finished, touched, decided and meant to do next when
+   it last wrote — kept because a subagent can die without reporting. A task
+   whose file shows it finished is taken as done once its result is checked
+   against the tree; an unfinished one goes to a new agent whose brief carries
+   that file, so it starts from the last finished step.
+
+3. **Verify before trusting it.** A handoff describes a past state, and the
    world moved: the branch may be gone, the PR may have merged, someone may
    have fixed it. Check the actual state — `git log`, `gh pr list` where the origin is on GitHub, the file
    itself — before acting on a single line of it.
@@ -150,7 +170,7 @@ of the dead end survives; one planned for later often is not written at all.
    carries authority it no longer earns. Canon §3 applies here exactly as it
    does to test results.
 
-3. State what you found: what still holds, what has been overtaken, what you
+4. State what you found: what still holds, what has been overtaken, what you
    are doing next. Then start.
 
 ## A flagged follow-up comes back until it is closed

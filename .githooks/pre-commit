@@ -41,6 +41,7 @@ run "agent guard"    ./hooks/agent-guard.test.sh --mutate
 # indistinguishable from having followed the protocol.
 run "process guard"  ./hooks/process-guard.test.sh --mutate
 run "waiver"         ./hooks/waiver.test.sh
+run "guards mode"    ./hooks/guards-mode.test.sh
 run "call log"       ./hooks/call-log.test.sh
 # The three hooks that emit rather than decide. Their failure is silence, so
 # nothing but these would report it.
@@ -49,6 +50,7 @@ run "orrery config"  ./hooks/orrery-config.test.sh
 run "rules loader"   ./hooks/rules-loader.test.sh
 run "handoff prompt" ./hooks/handoff-prompt.test.sh
 run "work archive"   ./hooks/work-archive.test.sh
+run "progress"       ./hooks/progress.test.sh
 # The tracker door. Its failure is silence too: a list that fails reads like an
 # empty backlog.
 run "tracker"        ./hooks/tracker.test.sh

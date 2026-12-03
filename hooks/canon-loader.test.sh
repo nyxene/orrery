@@ -10,6 +10,9 @@
 # without a message, so "valid JSON carrying the file's own bytes" is the
 # property, not "something was printed".
 set -uo pipefail
+# This suite proves what the hook does where a project asked for the strict mode;
+# what it does with no setting is `hooks/guards-mode.test.sh`.
+export ORRERY_GUARDS=strict
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/canon-loader.sh"
@@ -156,29 +159,45 @@ fi
 mkdir -p "$repo/.orrery"
 printf '{"qualityGates":"make test","tracker":"github"}' > "$repo/.orrery/config.json"
 ctx="$(context "$(feed SubagentStart "$repo")")"
-if grep -qF -- '- qualityGates: make test' <<<"$ctx" && grep -qF -- '- tracker: github' <<<"$ctx"; then
-  ok "declarations in .orrery/config.json reach the context"
+if [ "$(grep -- '^- ' <<<"$ctx")" = "$(printf -- '- qualityGates: make test\n- tracker: github')" ]; then
+  ok "declarations in .orrery/config.json reach the context, one line each, as declared"
 else
-  bad "declarations in .orrery/config.json reach the context" "$ctx"
+  bad "declarations in .orrery/config.json reach the context, one line each, as declared" "$ctx"
 fi
-printf '{"planDirectory":"docs/p/"}' > "$repo/.orrery/config.json"
-if grep -qF -- '- planDirectory: docs/p/ (retired' <<<"$(context "$(feed SubagentStart "$repo")")"; then
-  ok "a retired key is printed as retired, not as a live setting"
-else bad "a retired key is printed as retired, not as a live setting" "no retired mark"; fi
-printf '{"debtLabels":{"type":"type/debt"},"areas":["a","b","c","d","e","f","g","h"]}' > "$repo/.orrery/config.json"
+# The block is paid at every session start and every subagent start, so its
+# header is held short and the local file is named only where a key came from it.
+hdr="$(grep -B1 -m1 -- '^- ' <<<"$ctx" | head -1)"
+if [ -n "$hdr" ] && [ "$(printf '%s' "$hdr" | wc -c)" -le 40 ]; then ok "the settings header is at most 40 bytes"
+else bad "the settings header is at most 40 bytes" "$(printf '%s' "$hdr" | wc -c) bytes: $hdr"; fi
+if grep -q 'local/config.json' <<<"$ctx"; then bad "with no key from the local file, that file is not mentioned" "$ctx"
+else ok "with no key from the local file, that file is not mentioned"; fi
+# A retired key stays read where code reads it (debtLabels, by tracker.sh in
+# legacy mode), but a session acts on none, so none is printed into its context.
+printf '{"planDirectory":"docs/p/","debtLabels":{"type":"type/debt"},"debtPool":["a"],"areas":["a","b","c","d","e","f","g","h"]}' > "$repo/.orrery/config.json"
 ctx="$(context "$(feed SessionStart "$repo")")"
-if grep -qF -- '- debtLabels: {"type":"type/debt"} (retired — replaced by areas and debtPool' <<<"$ctx" && ! grep -q 'WARNING.*"areas"' <<<"$ctx"; then
-  ok "debtLabels is marked retired, naming areas and debtPool; eight areas pass"
-else bad "debtLabels is marked retired, naming areas and debtPool; eight areas pass" "$ctx"; fi
+if ! grep -Eq -- '^- (planDirectory|debtLabels|debtPool):' <<<"$ctx" && ! grep -q 'retired' <<<"$ctx" \
+   && grep -qxF -- '- areas: ["a","b","c","d","e","f","g","h"]' <<<"$ctx" && ! grep -q 'WARNING.*"areas"' <<<"$ctx"; then
+  ok "planDirectory, debtLabels and debtPool are not printed, areas beside them is; eight areas pass"
+else bad "planDirectory, debtLabels and debtPool are not printed, areas beside them is; eight areas pass" "$ctx"; fi
+# The one exception: with no areas, tracker.sh is served from debtLabels, so that line is in effect.
+printf '{"planDirectory":"docs/p/","debtLabels":{"type":"type/debt"},"debtPool":["a"]}' > "$repo/.orrery/config.json"
+ctx="$(context "$(feed SessionStart "$repo")")"
+if [ "$(grep -- '^- ' <<<"$ctx")" = '- debtLabels: {"type":"type/debt"} (legacy: serves as areas until areas is declared)' ]; then
+  ok "a project still served from debtLabels sees that line, marked legacy, and no other retired key"
+else bad "a project still served from debtLabels sees that line, marked legacy, and no other retired key" "$(grep -- '^- ' <<<"$ctx")"; fi
+mkdir -p "$repo/.orrery/local"; printf '{"debtPool":["a"]}' > "$repo/.orrery/config.json"; printf '{"planDirectory":"p/"}' > "$repo/.orrery/local/config.json"
+ctx="$(context "$(feed SessionStart "$repo")")"
+if ! grep -q -- '^- \|local/config.json' <<<"$ctx" && grep -q 'non-negotiable core' <<<"$ctx"; then ok "retired keys alone print no settings block, and a retired local key names no local file"
+else bad "retired keys alone print no settings block, and a retired local key names no local file" "$ctx"; fi; rm "$repo/.orrery/local/config.json"
 printf '{"areas":["a","b","c","d","e","f","g","h","i"]}' > "$repo/.orrery/config.json"
-if grep -qF 'WARNING: "areas" declares 9 values' <<<"$(context "$(feed SessionStart "$repo")")"; then
+if grep -qxF 'WARNING: "areas" declares 9 values; the method allows at most eight, since a longer axis stops sorting anything. Tell the owner; only they write that file.' <<<"$(context "$(feed SessionStart "$repo")")"; then
   ok "more than eight areas is warned at session start"
 else bad "more than eight areas is warned at session start" "no warning"; fi
 
 # --- a GitHub project with no config is told, once per session --------------
 rm -f "$repo/.orrery/config.json"
 git -C "$repo" remote add origin https://github.com/example/example.git
-if grep -q 'no .orrery/config.json' <<<"$(context "$(feed SessionStart "$repo")")"; then
+if grep -qxF 'WARNING: this project is on GitHub and has no .orrery/config.json, so Orrery runs as if no tracker were configured. Tell the owner; only they write that file.' <<<"$(context "$(feed SessionStart "$repo")")"; then
   ok "a GitHub project with no config is warned at session start"
 else
   bad "a GitHub project with no config is warned at session start" "no warning"
@@ -197,6 +216,20 @@ else bad "an unknown tracker from the local file names the local file" "no local
 git -C "$repo" remote set-url origin git@gitlab.com:x/y.git; printf '{"tracker":"github"}' > "$repo/.orrery/config.json"
 if grep -q 'WARNING.*origin is not on GitHub' <<<"$(context "$(feed SessionStart "$repo")")"; then ok "a GitHub tracker with no GitHub origin is warned"
 else bad "a GitHub tracker with no GitHub origin is warned" "no warning"; fi
+printf '{"records":"commited"}' > "$repo/.orrery/config.json"
+if grep -q 'WARNING: "records" is set to commited, which is neither .* kept on this machine' <<<"$(context "$(feed SessionStart "$repo")")"; then ok "a records value that is neither word is said, with what it is read as"
+else bad "a records value that is neither word is said, with what it is read as" "no warning"; fi
+printf '{"records":"local"}' > "$repo/.orrery/config.json"
+if grep -q 'WARNING' <<<"$(context "$(feed SessionStart "$repo")")"; then bad "a known records value is not warned about" "warned"; else ok "a known records value is not warned about"; fi
+# An unknown guards value says what the guards are, not what the typo suggests:
+# this suite's ORRERY_GUARDS=strict keeps them strict whatever the file holds.
+printf '{"guards":"strct"}' > "$repo/.orrery/config.json"
+ctx="$(context "$(feed SessionStart "$repo")")"
+if grep -q 'WARNING: "guards" is set to strct, .* the guards are strict all the same' <<<"$ctx" && ! grep -q 'the guards are off' <<<"$ctx"; then ok "an unknown guards value under a strict session says the guards are strict"
+else bad "an unknown guards value under a strict session says the guards are strict" "$(grep 'guards' <<<"$ctx")"; fi
+if grep -q 'WARNING: "guards" is set to strct, .* the guards are off\.' <<<"$(context "$(ORRERY_GUARDS=off feed SessionStart "$repo")")"; then ok "an unknown guards value with nothing strict says the guards are off"
+else bad "an unknown guards value with nothing strict says the guards are off" "no such warning"; fi
+printf '{"records":"local"}' > "$repo/.orrery/config.json"
 
 # --- a malformed config is said, and does not stop the canon -----------------
 printf 'not json' > "$repo/.orrery/config.json"
@@ -218,7 +251,9 @@ if grep -qF -- '- callLog: false (local)' <<<"$ctx" && grep -qF -- '- qualityGat
 else
   bad "a key from the local file is marked (local), a committed one is not" "$ctx"
 fi
-if jq -e '(.systemMessage | test("callLog=false")) and (.systemMessage | test("outputLanguage") | not) and (.hookSpecificOutput.additionalContext | test("non-negotiable"))' <<<"$out" >/dev/null 2>&1; then
+if grep -qF "this machine's .orrery/local/config.json" <<<"$ctx"; then ok "a key from the local file brings the sentence naming that file"
+else bad "a key from the local file brings the sentence naming that file" "$ctx"; fi
+if jq -e '(.systemMessage == "Orrery: this machine'"'"'s .orrery/local/config.json sets callLog=false — outside review; edit or delete that file to change it.") and (.hookSpecificOutput.additionalContext | test("non-negotiable"))' <<<"$out" >/dev/null 2>&1; then
   ok "a local gate key reaches the person, beside the canon, and only gate keys do"
 else
   bad "a local gate key reaches the person, beside the canon, and only gate keys do" "$out"
@@ -228,6 +263,12 @@ if jq -e 'has("systemMessage") | not' <<<"$(feed SessionStart "$repo")" >/dev/nu
   ok "a gate key the committed file declares is not told as local"
 else
   bad "a gate key the committed file declares is not told as local" "systemMessage present"
+fi
+printf '{"records":"local","guards":"strict"}' > "$repo/.orrery/local/config.json"
+if jq -e '(.systemMessage | test("records=\"local\"")) and (.systemMessage | test("guards") | not)' <<<"$(feed SessionStart "$repo")" >/dev/null 2>&1; then
+  ok "a local-only records value, which moves the record gate, reaches the person; a local guards value does not"
+else
+  bad "a local-only records value, which moves the record gate, reaches the person; a local guards value does not" "$(feed SessionStart "$repo" | jq -c .systemMessage)"
 fi
 printf '{"tracker":"github"}' > "$repo/.orrery/local/config.json"
 if jq -e 'has("systemMessage") | not' <<<"$(feed SubagentStart "$repo")" >/dev/null 2>&1; then

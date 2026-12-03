@@ -52,9 +52,9 @@ confirm the warning is gone — or that it is not, which is also an answer.
 The same mechanics whether the rule was absorbed by a fix (`sharpen`'s main
 mechanism) or retired by this pass.
 
-**Retire with `git rm`, not `rm`.** The Bash guard allows `rm` only inside the
-session scratchpad, and a rule file is not in the scratchpad — so plain `rm`
-on one is denied, deliberately.
+**Retire with `git rm`, not `rm`.** Under `"guards": "strict"` the Bash guard
+allows `rm` only inside the session scratchpad, and a rule file is not in the
+scratchpad — so plain `rm` on one is denied there, deliberately.
 `git rm rules/<scope>/<name>.md` is the sanctioned path — it stages the removal
 and keeps the history that makes the retirement recoverable.
 

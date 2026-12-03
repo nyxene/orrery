@@ -1,5 +1,5 @@
 # Case corpus for hooks/process-guard.sh. One case per line, two fields:
-# expectation TAB command.
+# expectation TAB command. ⏎ in a command is a newline, ⇥ a tab, ␍ a CR.
 #
 # `deny` means the guard must refuse the command; `allow` means it must pass
 # through. Blank lines and comments are skipped.
@@ -40,6 +40,11 @@ deny	gh -R owner/repo pr create --fill
 deny	command gh pr create --fill
 deny	env gh pr create --fill
 deny	gh pr create --repo owner/name --fill
+# Which branch is opened is read after the match (--head, -H, owner:branch);
+# these pin that the spellings still reach the gate. The probes pin the keying.
+deny	gh pr create --head x --fill
+deny	gh pr create -H owner:x --fill
+allow	echo "gh pr create --head x"
 # The waiver is the supported escape, and an empty one is not a waiver. This is
 # the pair that matters — a reason present, and a reason that is only nominally
 # there.
@@ -71,11 +76,159 @@ allow	gh pr created-by-someone-else
 # The permitted path, which writes the record the gate asks for.
 allow	skills/build/record.sh write --what "one line"
 # --- writing ABOUT the command ------------------------------------------------
-# Quote-blind: what keeps prose from reading as a command is the command
-# position. Text that does not start a command passes.
+# What keeps prose from reading as a command is the command position, and, in
+# a simple command, quoting. Text that does not start a command passes.
 allow	echo "gh pr create is what the guard refuses"
 allow	grep -n 'gh pr create' hooks/process-guard.sh
 allow	sed -i '' 's/gh pr create/x/' notes.md
+# --- quoted lines --------------------------------------------------------------
+# The reported case: a message whose line begins with the act. In a simple
+# command a quoted line is text, in each spelling of a quote.
+allow	notify send dev "Done.⏎gh pr create --fill — after your reply"
+allow	notify send NAME 'hi⏎gh pr create --head x --fill⏎bye'
+allow	notify send NAME $'hi⏎gh pr create --head x --fill⏎bye'
+allow	notify send NAME $"hi⏎gh pr create --head x --fill⏎bye"
+allow	echo "a"'b⏎gh pr create --fill⏎'"c"
+allow	notify send dev "a; b | c & d (e)⏎gh pr create --fill"
+allow	gh pr comment 303 --body "a⏎git worktree add ../x⏎b"
+allow	notify send dev "x⏎rm .orrery/local/calls.tsv⏎hooks/call-log.sh --purge"
+allow	notify send dev "x⏎git push origin solo"	@push
+# Quotes counted in three states, not per kind: an apostrophe inside "…" opens
+# nothing. A quote left open is read as lines, and the line refuses.
+deny	echo "it's"⏎gh pr create --fill⏎echo "it's"
+deny	echo "unclosed⏎gh pr create --fill
+deny	notify send NAME 'unclosed⏎gh pr create --fill
+# Not simple — each sequence that opens a context where a quote counts
+# otherwise, or text runs: the same message with one of them is read as lines
+# too, and its line refuses.
+deny	notify send NAME "x $(date)⏎gh pr create --fill"
+deny	echo "${x:-'"'}"⏎gh pr create --fill⏎'
+deny	echo "$[ 1 + '"' ]"⏎gh pr create --fill⏎'
+deny	notify send NAME "built `date`⏎gh pr create --fill"
+deny	notify send NAME "C:\x⏎gh pr create --fill"
+deny	notify send NAME "fix #54500⏎gh pr create --fill"
+deny	notify send NAME "a << b⏎gh pr create --fill"
+deny	notify send NAME "x ((⏎gh pr create --fill"
+deny	(( a = 1 ' ))⏎gh pr create --fill⏎(( ' 1 ))
+deny	notify send NAME "a␍⏎gh pr create --fill"
+# Not simple either: outside quotes a `(` (a zsh glob qualifier runs its quoted
+# code), a glob character or a `$name` (a word unknown until it runs), or a
+# word that runs a string — however it is quoted or pathed.
+deny	ls f.txt(e:'⏎gh pr create --fill⏎':)
+deny	/bin/s? -c "⏎gh pr create --fill"
+deny	$SHELL -c "⏎gh pr create --fill"
+deny	bash -c "⏎gh pr create --fill⏎"
+deny	"bash" -c '⏎gh pr create --fill⏎'
+deny	/bin/sh -c "⏎gh pr create --fill⏎"
+deny	=sh -c "⏎gh pr create --fill"
+deny	eval "⏎gh pr create --fill"
+deny	bash -c 'git push -u origin x⏎gh pr create --head x --fill'
+deny	echo "x⏎gh pr create --fill" | sh
+deny	alias p='x⏎gh pr create --fill'⏎p
+deny	sh -c 'cd x; gh pr create --fill'
+deny	sh -c "cd x; rm .orrery/local/calls.tsv"
+# From an audit, each run by zsh or bash: a zsh expansion flag on a name (`$=X`
+# splits a value into a command), a zsh `^` glob, a builtin that runs, replays
+# or defines a function or alias from a string, and a shell named in capitals,
+# which a case-insensitive disk finds.
+deny	X="⏎gh pr create --fill"; $=X
+deny	X="⏎gh pr create --fill"; $=~X
+deny	X="⏎gh pr create --fill"; $^=X
+deny	X="⏎gh pr create --fill"; $~=X
+deny	X="⏎gh pr create --fill"; $+X
+deny	X=" gh pr create --fill"; $=X
+deny	echo "⏎gh pr create --fill" | while read l; do $=l; done
+deny	setopt extendedglob; /bin/sh^x -c "true; gh pr create --fill"
+deny	compgen -C "⏎gh pr create --fill" x
+deny	history -s "x⏎gh pr create --fill"
+deny	fc -e - "x⏎gh pr create --fill"
+deny	declare 'BASH_ALIASES[zz]=x⏎gh pr create --fill'⏎zz
+deny	typeset 'functions[f]=x⏎gh pr create --fill'; f
+deny	export 'functions[f]=x⏎gh pr create --fill'; f
+deny	local 'functions[f]=x⏎gh pr create --fill'; f
+deny	readonly 'BASH_ALIASES[zz]=x⏎gh pr create --fill'⏎zz
+deny	integer 'functions[f]=x⏎gh pr create --fill'; f
+deny	float 'functions[f]=x⏎gh pr create --fill'; f
+deny	zstyle -e ':x' y 'x⏎gh pr create --fill'; zstyle -s ':x' y z
+deny	zpty z 'x⏎gh pr create --fill'
+deny	BASH -c "⏎gh pr create --fill"
+deny	SH -c "⏎gh pr create --fill"
+deny	ZSH -c "⏎gh pr create --fill"
+deny	/bin/BASH -c "⏎gh pr create --fill"
+# A string written into a table the shell runs or looks commands up in, by
+# whichever builtin: the table's name refuses, not the builtin's.
+deny	echo "true;gh pr create --fill" | read 'functions[f]'; f
+deny	printf -v 'functions[f]' "true;gh pr create --fill"; f
+deny	print -v 'functions[f]' "true;gh pr create --fill"; f
+deny	zmodload zsh/zutil; zformat -f 'functions[f]' "true;gh pr create --fill"; f
+deny	zmodload zsh/datetime; strftime -s 'functions[f]' "true;gh pr create --fill" 0; f
+deny	shopt -s expand_aliases; printf -v 'BASH_ALIASES[zz]' 'x⏎gh pr create --fill'⏎zz
+deny	shopt -s expand_aliases lastpipe; echo "x⏎gh pr create --fill" | read 'BASH_ALIASES[zz]'⏎zz
+deny	printf -v 'aliases[zz]' "true;gh pr create --fill"; zz
+deny	printf -v 'dis_functions[f]' "true;gh pr create --fill"; enable -f f; f
+deny	printf -v 'galiases[zz]' "true;gh pr create --fill"; true zz
+deny	printf -v 'commands[zz]' '%sh' /bin/s; zz -c "true;gh pr create --fill"
+deny	printf -v 'BASH_CMDS[zz]' '%sh' /bin/s; zz -c "true;gh pr create --fill"
+# The whole table, or its first element, written by name alone.
+deny	set -A functions f "true;gh pr create --fill"; f
+deny	set -- -f "true;gh pr create --fill"; zparseopts -A functions f:; -f
+deny	shopt -s expand_aliases; printf -v BASH_ALIASES 'true;gh pr create --fill'⏎0
+deny	shopt -s expand_aliases lastpipe; echo "true;gh pr create --fill" | read BASH_ALIASES⏎0
+# A table's name inside a message is text: only a word that is the name counts.
+allow	notify send dev "the functions list⏎gh pr create --fill"
+# A newline inside a quoted value ends no command: the act after it runs, with
+# the value set. Read as lines, these passed; now they refuse, simple or not.
+deny	X="a⏎b" gh pr create --fill
+deny	X="a⏎b #x" gh pr create --fill
+deny	X='a⏎b' git worktree add ../x
+deny	X='a⏎b' git worktree add ../x #x
+deny	X="a⏎b" rm .orrery/local/calls.tsv
+deny	X="a⏎b" bash hooks/call-log.sh --purge
+deny	X="a⏎b" git push origin solo	@push
+deny	X="a⏎b #x" git push origin solo	@push
+deny	X="$(echo⏎)" gh pr create --fill
+# Two readings, one call: the line reading's one waived act does not pass the
+# view's second, unwaived one.
+deny	ORRERY_WAIVE="r #x" gh pr create --head a --fill; X="1⏎2" gh pr create --head b --fill
+# A `<<EOF` opens a body only where its terminator line follows; inside quotes
+# it hid every line after it.
+deny	echo "see <<EOF"⏎gh pr create --fill
+deny	cat <<EOF⏎gh pr create --fill
+# Where the quoting is not simple — a comment, an escape, a heredoc, a
+# substitution or a backtick — the lines are read as well, so a line that
+# begins with an act refuses however the quotes around it are misread. For
+# every act. And an all-blank waiver is none.
+deny	x="$(⏎gh pr create --fill⏎)"
+deny	# Don't open it against main⏎gh pr create --head feat --fill⏎# that's it
+deny	# it's⏎git worktree add ../x⏎# it's
+deny	# it's⏎bash hooks/call-log.sh --purge⏎# it's
+deny	# it's⏎rm .orrery/local/calls.tsv⏎# it's
+deny	# it's⏎echo x > .orrery/config.json⏎# it's
+deny	# it's⏎git push origin solo⏎# it's	@push
+deny	cat <<A <<B⏎a⏎A⏎it's⏎B⏎gh pr create --fill⏎echo 'x'
+deny	echo It\'s⏎gh pr create --fill⏎echo It\'s
+deny	echo $'it\'s'⏎gh pr create --fill⏎echo 'y'
+deny	echo "a\"b"⏎gh pr create --fill⏎echo "c"
+deny	echo 'it'"'"'s'⏎gh pr create --fill
+deny	x="$(case y in a) true; gh pr create --fill;; esac)"
+deny	echo "a;X="b; gh pr create --fill
+deny	echo a\ #'⏎x'⏎\gh pr create --fill⏎#'
+deny	echo a\ #'⏎x'⏎\git worktree add ../x⏎#'
+deny	echo a\ #'⏎x'⏎\rm .orrery/local/calls.tsv⏎#'
+deny	echo a\ #'⏎x'⏎\tee .orrery/config.json </dev/null⏎#'
+deny	echo a\ #'⏎x'⏎\mv f .orrery/config.json⏎#'
+deny	echo a\ #'⏎x'⏎\bash hooks/call-log.sh --purge⏎#'
+deny	echo a\ #'⏎x'⏎\git push -u origin solo⏎#'	@push
+deny	x="$(case y in a) echo '"';; esac)"⏎\gh pr create --fill⏎#'
+deny	echo `#<<A <<B⏎A⏎gh pr create --fill⏎B⏎`
+deny	echo `#<<A <<B⏎A⏎git worktree add ../x⏎B⏎`
+deny	echo `#<<A <<B⏎A⏎bash hooks/call-log.sh --purge⏎B⏎`
+deny	echo `#<<A <<B⏎A⏎rm .orrery/local/calls.tsv⏎B⏎`
+deny	echo `#<<A <<B⏎A⏎git push -u origin solo⏎B⏎`	@push
+deny	echo "`#<<A <<B⏎A⏎gh pr create --fill⏎B⏎`"
+deny	echo `cat <<EOF⏎gh pr create --fill⏎EOF`
+deny	ORRERY_WAIVE=" " gh pr create --fill
+deny	ORRERY_WAIVE="⏎" gh pr create --fill
 # --- limits, stated rather than hidden ----------------------------------------
 # These open a pull request and are NOT caught. They are `allow` because that is
 # what the guard does, not because it is right: a guard that reasons about a
@@ -83,19 +236,23 @@ allow	sed -i '' 's/gh pr create/x/' notes.md
 # which is where the line is drawn — the waiver is cheaper than either.
 allow	bash -c "gh pr create --fill"
 allow	c=create; eval "gh pr $c --fill"
-# And the cost of being quote-blind, which is not fixable without parsing shell.
-# A metacharacter inside quoted prose reads as a command separator, so writing
-# *about* the guard can be refused. The workaround is one flag (--body-file);
-# the alternative is a heuristic that becomes a bypass.
-deny	gh pr comment 303 --body "was: ORRERY_WAIVE=x echo hi; gh pr create --fill"
+# And a program the guard does not know to run a string, in a simple command:
+# its quoted line is text to the guard.
+allow	foo "x⏎gh pr create --fill"
+# A newline inside a value's `$(…)`, backtick or parentheses, which the view
+# does not join, and a `<<` that is no heredoc but has a terminator line — a
+# shift in `$((…))` — passed before this guard read quoting, and still do.
+allow	X=$(echo⏎) gh pr create --fill
+allow	echo $((1<<EOF))⏎gh pr create --fill⏎EOF
+# A metacharacter inside quoted prose is prose, in a simple command.
+allow	gh pr comment 303 --body "was: ORRERY_WAIVE=x echo hi; gh pr create --fill"
 
 # A backslash-escaped `|` is alternation in a search pattern, not a pipe. An
 # auditor's `grep 'push\|gh pr create'` was counted as a pull request opened.
 allow	grep -n 'push\|gh pr create\|main' tools/promote.sh
 deny	true | gh pr create --fill
-# The limit, written down: an unescaped `|` inside quotes still reads as a pipe.
-# The matcher is quote-blind by design; see the header.
-deny	grep -E 'push|gh pr create' f
+# An unescaped `|` inside quotes is text too, in a simple command.
+allow	grep -E 'push|gh pr create' f
 
 # A worktree is made by the harness. Plain, flagged, env-prefixed, chained and
 # rtk-rewritten spellings are refused; the subcommands that make nothing pass.
@@ -178,9 +335,8 @@ allow	@edit /repo/.orrery/config.json.bak
 allow	@write /repo/x.orrery/config.json
 allow	@edit /repo/.orrery/work/w/retrospective.md
 allow	@nopath
-# Quote-blind, as for the other acts: `do` is a command-position word, so this
-# echo is refused. It costs an argument, not a boundary.
-deny	echo "do git worktree add"
+# `do` is a command-position word, but not inside quotes in a simple command.
+allow	echo "do git worktree add"
 
 # Without a tracker the gated act is a branch's first push, and `gh pr create`
 # is not gated: one act per mode. These run in a second fixture (`@push`) with
@@ -201,9 +357,11 @@ deny	git push --all origin	@push
 deny	git commit -m x && git push origin solo	@push
 # Read against the payload's tree, not the path `-C` names: the limit, written down.
 deny	git -C /elsewhere push origin solo	@push
-allow	git push	@push
+# A push names its branch: `HEAD`, or none, is refused even for a branch
+# already on the remote, since a command before it can change what it means.
+deny	git push	@push
 allow	git push origin feat	@push
-allow	git push origin HEAD	@push
+deny	git push origin HEAD	@push
 allow	git push --force-with-lease origin feat	@push
 allow	git push origin main	@push
 allow	git push -u origin main	@push
@@ -215,7 +373,8 @@ allow	git push --push-option ci.skip origin feat	@push
 allow	git push --repo origin feat	@push
 allow	git -c push.default=current push origin feat	@push
 allow	git -C /work/463-first-push push origin feat	@push
-allow	git push origin v1	@push
+deny	git push origin v1	@push
+allow	git push origin refs/tags/v1	@push
 allow	git push origin --delete solo	@push
 allow	git push origin :solo	@push
 allow	git push origin :refs/heads/solo	@push
@@ -314,5 +473,11 @@ deny	. hooks/call-log.sh --purge
 deny	source hooks/call-log.sh --purge
 # Known limits, written down: these pass.
 allow	find .orrery/local -delete
-# A known false refusal: the redirect shape does not see quotes.
+# A known false refusal: the redirect shape is not anchored, so it reads a `>`
+# inside quotes as one — a path's end is a quoted boundary there too, a
+# placeholder in the view. It is also what still catches a write inside a
+# string run through a shell.
 deny	echo "x > .orrery/local/calls.tsv"
+deny	echo "x > .orrery/config.json;y"
+deny	sh -c "echo {} > .orrery/config.json && ls"
+deny	sh -c "echo {} > .claude/orrery-deny.json && ls"

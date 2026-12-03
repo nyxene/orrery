@@ -61,26 +61,37 @@ cwd="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
 # model can say where a setting came from.
 committed="$(orrery_config_obj "$(orrery_config_file "$cwd")")"
 merged="$(orrery_config_json "$cwd" 2>/dev/null || printf '{}')"
-# A retired key is still printed, marked, so a host that kept it is not told it
-# is live: `planDirectory` named a second home for plans, which are the work's
-# item now. The tracker is printed as it resolves: `gitlab` reached the model as
-# live while every script read it as none.
-decl="$(jq -r --argjson c "$committed" --arg t "$(orrery_tracker "$cwd")" 'to_entries[] | .key as $k | "- \($k): \(if $k == "tracker" then $t elif (.value | type) == "string" then .value else (.value | tojson) end)\(if $k == "planDirectory" then " (retired — no skill reads it; a plan is the work'"'"'s item, .orrery/work/<work>/item.md)" elif $k == "debtLabels" then " (retired — replaced by areas and debtPool; read in legacy mode only while areas is absent)" else "" end)\(if ($c | has($k)) then "" else " (local)" end)"' <<<"$merged" 2>/dev/null || true)"
+# This block is paid at every session start and every subagent start, so it
+# holds only what a session acts on. The retired `planDirectory` and `debtPool`
+# are never printed. `debtLabels` is printed only while it is in effect — declared
+# with no `areas`, when `tracker.sh` serves the areas from it (legacy mode) — and
+# is marked so. `doctor` names all three to the host as retired. The local file is
+# named only when a key came from it. The tracker is printed as it resolves:
+# `gitlab` reached the model as live while every script read it as none.
+decl="$(jq -r --argjson c "$committed" --arg t "$(orrery_tracker "$cwd")" '. as $m | [to_entries[] | .key as $k | select($k != "planDirectory" and $k != "debtPool" and ($k != "debtLabels" or ($m | has("areas") | not))) | {local: ($c | has($k) | not), line: "- \($k): \(if $k == "tracker" then $t elif (.value | type) == "string" then .value else (.value | tojson) end)\(if $k == "debtLabels" then " (legacy: serves as areas until areas is declared)" else "" end)\(if ($c | has($k)) then "" else " (local)" end)"}] | (map(.line) + (if any(.[]; .local) then ["(local): set only in this machine'"'"'s .orrery/local/config.json."] else [] end))[]' <<<"$merged" 2>/dev/null || true)"
 [ -z "$decl" ] || decl="
 
-Settings this project declared for Orrery, from .orrery/config.json and this machine's .orrery/local/config.json:
+Orrery settings (.orrery/config.json):
 $decl"
 # The keys that move or switch off a gate, when they come from the local file,
 # go to the person and not only to the model: that file is outside review, and a
-# line in the model's context is not something the owner sees.
+# line in the model's context is not something the owner sees. `records` is one:
+# set to local there, the record gate asks for a file on disk, not in the commit.
+# `guards` is not: the committed file's value wins, so a local one can only turn
+# the refusals on for this machine, never off.
 notice=""
-if [ "$event" = SessionStart ]; then
-  notice="$(jq -r --argjson c "$committed" '[to_entries[] | .key as $k | select(($k == "callLog" or $k == "tracker" or $k == "branchFlow") and ($c | has($k) | not)) | "\(.key)=\(.value | tojson)"] | join(", ")' <<<"$merged" 2>/dev/null || true)"
+# Said only where the project asked for the strict mode (orrery_guards_strict):
+# elsewhere a setting kept on this machine is the owner's choice, not a finding.
+strict=0; orrery_guards_strict "$cwd" && strict=1
+if [ "$event" = SessionStart ] && [ "$strict" -eq 1 ]; then
+  notice="$(jq -r --argjson c "$committed" '[to_entries[] | .key as $k | select(($k == "callLog" or $k == "tracker" or $k == "branchFlow" or $k == "records") and ($c | has($k) | not)) | "\(.key)=\(.value | tojson)"] | join(", ")' <<<"$merged" 2>/dev/null || true)"
   [ -z "$notice" ] || notice="Orrery: this machine's .orrery/local/config.json sets $notice — outside review; edit or delete that file to change it."
 fi
 # Said once per session, not once per spawn: a pool spawns dozens of agents.
 problem=""
 [ "$event" = SessionStart ] && problem="$(orrery_config_problem "$cwd")"
+# No settings file is a project that took the defaults, not a problem to raise.
+[ "$strict" -eq 1 ] || [ "$problem" != missing ] || problem=""
 case "$problem" in
   missing)   decl="$decl
 
@@ -96,8 +107,16 @@ WARNING: the project declares tracker \"github\", but its origin is not on GitHu
 WARNING: $(case "$problem" in malformed) printf '.orrery/config.json is' ;; malformed-local) printf "this machine's .orrery/local/config.json is" ;; *) printf 'neither .orrery/config.json nor .orrery/local/config.json is' ;; esac) not a valid JSON object, so its settings fall back to their defaults. Tell the owner; only they write that file." ;;
 esac
 # The area axis is the project's own, and a long one stops being a classification.
+guards_v="$(orrery_config guards "" "$cwd")"
+if [ "$event" = SessionStart ] && [ -n "$guards_v" ] && [ "$guards_v" != strict ] && [ "$guards_v" != off ]; then decl="$decl
+
+WARNING: \"guards\" is set to $guards_v, which is neither \"strict\" nor \"off\", so it is read as undeclared: the guards are $(if [ "$strict" -eq 1 ]; then printf 'strict all the same, because ORRERY_GUARDS or the project this session was started in asks for it'; else printf 'off'; fi). Tell the owner which was meant."; fi
+records_v="$(orrery_config records "" "$cwd")"
+if [ "$event" = SessionStart ] && [ -n "$records_v" ] && [ "$records_v" != committed ] && [ "$records_v" != local ]; then decl="$decl
+
+WARNING: \"records\" is set to $records_v, which is neither \"committed\" nor \"local\", so it is read as undeclared: records are $(if orrery_records_committed "$cwd"; then printf 'committed, because the repository already tracks some'; else printf 'kept on this machine, outside git'; fi). Tell the owner which was meant."; fi
 areas_n="$(jq -r '.areas | arrays | length' <<<"$merged" 2>/dev/null || true)"
-if [ "$event" = SessionStart ] && [ "${areas_n:-0}" -gt 8 ]; then decl="$decl
+if [ "$event" = SessionStart ] && [ "$strict" -eq 1 ] && [ "${areas_n:-0}" -gt 8 ]; then decl="$decl
 
 WARNING: \"areas\" declares $areas_n values; the method allows at most eight, since a longer axis stops sorting anything. Tell the owner; only they write that file."; fi
 

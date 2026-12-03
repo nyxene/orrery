@@ -15,19 +15,30 @@ Skills become available as `orrery:frame`, `orrery:plan`, `orrery:build`,
 `orrery:debt`, `orrery:doctor`, `orrery:feedback`, `orrery:handoff`,
 `orrery:learn`,
 `orrery:sharpen`. Agents (`architect`, `critic`, `auditor`) resolve
-by name. All nine hooks start firing immediately — including the one that stops
-the first compaction of a session to ask whether there is unfinished work to
-hand off.
+by name. All ten hooks start firing immediately, and by default none of them
+refuses or asks anything — the one that stops the first compaction of a session
+to ask about unfinished work does so only under `"guards": "strict"`. The one
+that tells each subagent to keep a progress file speaks in either mode: it is
+addressed to the subagent and refuses nothing.
 
 Every hook needs **`jq`** on `PATH`. Install it before the plugin or nothing
-will work. Each hook fails in the direction that is safe for what it does: the
-Bash and agent guards deny everything rather than let one call through
-unchecked, the process gate lets it through, the loaders
-announce that they could not run, and the handoff prompt stands aside rather
-than strand a session.
+will work. Each hook fails in the direction that is safe for what it does: under
+`"guards": "strict"` the Bash and agent guards deny everything rather than let
+one call through unchecked, the process gate lets it through, and the handoff
+prompt stands aside and says so rather than strand a session; the loaders
+announce that they could not run. Without that setting the guards and the
+handoff prompt refuse nothing, so without `jq` they pass in silence.
 
 `orrery:handoff` writes `.orrery/work/<work>/handoff.md` in the work's own tree,
 so it needs no tracker.
+
+> **Nothing in this guide refuses or asks by default.** Every refusal, stop and
+> session-start notice described anywhere in it — the Bash, Agent and process guards, the
+> pull-request gate, the stop before the first compaction, the notices about
+> settings and deny rules — happens only in a project whose `.orrery/config.json`
+> declares `"guards": "strict"`. Without that line Orrery loads its canon,
+> rules, skills and agents and stays out of the way. To try strict mode in one
+> shell, set `ORRERY_GUARDS=strict`.
 
 ## Updates arrive only once you switch them on
 
@@ -60,10 +71,27 @@ folder that is not its own:
                    doctor's log, session markers. Carries its own `.gitignore`.
                    Written by Orrery's hooks and scripts, never by the model —
                    except onboard's drafts, under local/onboard/<project>/
-  work/<work>/     a piece of work's item (its plan), record and handoff — committed with the work
+  work/<work>/     a piece of work's item (its plan), record and handoff — on this machine
+                   by default, out of git; committed with the work under "records": "committed"
+  work/<work>/progress/  what each subagent has finished so far, one file each — kept as
+                   the records are, deleted when the work closes
   work/debt/       the debt register, where there is no tracker
   sharpen-log.md   what each `sharpen` pass proposed and decided — committed
 ```
+
+Orrery keeps `work/` out of git itself, with one line, `/.orrery/work/`, in the
+repository's `info/exclude` — `.git/info/exclude` of the main checkout, read by
+every worktree and carried by no commit; never your `.gitignore`. Where records
+are local, a hook writes it after any Bash, Write or Edit call that touches
+`.orrery/work/` or runs `record.sh`, and `record.sh` writes it itself; nothing is
+added where something already ignores that directory. The same hook copies each
+record to the main checkout's `.orrery/local/work/`, so it outlives its
+worktree. Declare `"records": "committed"` later and, at the next such call,
+every line that is exactly `/.orrery/work/` is removed. Nothing else in the
+file changes, except that a last line with no newline gains one; the same rule
+spelled any other way — no leading slash, a trailing carriage return — is
+yours, and stays. A file that is not writable is left as it is. A repository that already tracks files under `.orrery/work/` is left
+committing them, with nothing to declare.
 
 `<work>` is the worktree's name, or the branch on the main checkout. Outside
 `.orrery/` only what the platform requires: the plugin cache, the deny rules in
@@ -87,22 +115,25 @@ Orrery holds the skills and guards. The project holds its own facts, in
 
 | Key | What | Used by | If missing |
 |---|---|---|---|
-| `tracker` | `"github"`, or leave it out for none | every skill and guard that asks a tracker | No tracker: records, handoffs and debt are files, and a branch's first push is the gated act |
+| `tracker` | `"github"`, or leave it out for none | every skill and guard that asks a tracker | No tracker, and nothing needs `gh` unless the origin is on GitHub, where `onboard`, `review` and `handoff` still use it for pull requests: debt is a file register beside the records, and in strict mode a branch's first push is the gated act |
+| `records` | `"committed"` to keep each work's item, record and handoff in git; `"local"` to keep them out even where the repository tracks some | `record.sh`, the record archiver, the process guard, `build`, `handoff`, `debt` | Local — on this machine, ignored through `info/exclude` — unless the repository already tracks files under `.orrery/work/`, which keeps them committed |
 | `callLog` | `false` to switch the call log off | the recorder, the audit gate | On |
+| `guards` | `"strict"` to let the guards refuse | the Bash, Agent and process guards, the stop before the first compaction, the session-start notices, whether missing deny rules count as broken | Off: nothing is refused and nothing is asked |
 | `outputLanguage` | the terminal conversation's language | Canon §8, `build` | Everything stays English |
+| `progressEvery` | tool calls a subagent may make without writing its progress file before a hook reminds it; `0` for no reminder | `hooks/progress.sh` | 20 |
 | `areas` | The project's areas, bare values (`skills`, not `area/skills`), at most eight; the loader warns on more | `tracker.sh`, which refuses `--area` with a value not listed | A work item cannot be given an area |
-| `debtPool` | The areas whose debt feeds the two-per-task rule; a subset of `areas` | `debt` | An empty pool is indistinguishable from a clean one |
-| `debtLabels` | **Retired**, replaced by `areas` and `debtPool`. Read in legacy mode only while `areas` is absent: the areas are `pool` with `area/` stripped, and the chore type's label is `type` | `tracker.sh` | In legacy mode, nothing; once `areas` is declared, it is ignored |
+| `debtPool` | **Retired.** It named the areas whose debt a task had to pay down; no task owes that any more | nothing | Nothing; a file that still declares it is read as before and the key is ignored |
+| `debtLabels` | **Retired**, replaced by `areas`. Read in legacy mode only while `areas` is absent: the areas are `pool` with `area/` stripped, and the chore type's label is `type` | `tracker.sh` | In legacy mode, nothing; once `areas` is declared, it is ignored |
 | `qualityGates` | the commands that prove the work | `build`, Canon §3 | The agent has no proving command to run |
 | `branchFlow` | how a change reaches the default branch | `build` | Branch-from-default, PR, squash |
 | `sharpenLog` | where `sharpen` keeps its log | `sharpen` | `.orrery/sharpen-log.md`, created on first use; one at the old `docs/sharpen-log.md` is moved there |
 | `incidentInbox` | `<owner>/<repo>` — see below | `learn` | Rules stay local, which is the correct default |
 
-**You write it, by hand.** The process guard refuses a session's edit tools on it
+**You write it, by hand.** Under `"guards": "strict"` the process guard refuses a session's edit tools on it
 from the first session after install, and the deny-list below carries
 `Edit(**/.orrery/config.json)` once merged — a setting that switches a gate off is
 a change a person makes in a reviewed commit. A missing file beside a GitHub remote, or one
-that does not parse, is said at the start of every session and by `doctor`.
+that does not parse, is said by `doctor`, and at the start of every session — the missing one under strict only.
 Declarations that used to live in a table in your `CLAUDE.md` move here; that file
 stays yours, for what Orrery does not read.
 
@@ -122,12 +153,12 @@ Three things differ from the committed file:
   `callLog`, `tracker` or `branchFlow` comes from the local file, every session
   starts with a line naming it and its value; `doctor` says the same. Every other
   key is marked `(local)` in what the session is told.
-- **It is no more writable by a session than the committed one.** The process
+- **It is no more writable by a session than the committed one.** Under strict the process
   guard refuses the edit tools on either file from the first session after
   install, and a shell write to either — a redirect, `tee`, `sed -i`, either file
   anywhere in `mv`, `rm` or a link (`ln`, `link`, `cp -l`), or as the last argument of `cp`. The deny list
   adds `Edit(**/.orrery/local/config.json)` once merged, and that rule is the
-  boundary; before the merge the guard is all there is. A spelling it misses gets
+  boundary; before the merge the strict guard is all there is. A spelling it misses gets
   through, as with every check in that guard; the line at session start is what
   would show it.
 
@@ -151,6 +182,11 @@ Never the command, the prompt, the file path, the branch or the agent's name.
 The session id is hashed rather than stored, so a line correlates with its
 neighbours and identifies nothing beyond the machine that wrote it.
 
+A named spawn also leaves one row in `.orrery/local/agents.tsv` beside it: a
+hash of the agent id the harness gave it, and whether it was spawned as an
+auditor — never its name. That is how a named auditor's verdict, sent as a
+message, is recognised.
+
 **Nothing to ignore.** `.orrery/local/` carries its own `.gitignore`, written by
 Orrery before the first line lands, so nothing in it reaches a commit and your
 own `.gitignore` is never edited. The path comes from git — the main checkout,
@@ -173,7 +209,7 @@ git ls-files '*orrery-calls.tsv'                            # any that got commi
 ```
 
 The log is capped — 256 KB by default, `ORRERY_CALL_LOG_MAX` to change it — and
-`hooks/call-log.sh --purge` empties it.
+`hooks/call-log.sh --purge` empties it and `agents.tsv`.
 
 **What it is for.** `sharpen` reads it, and the shape of a session shows
 there in a way it does not anywhere else: how often a checker actually ran,
@@ -229,7 +265,7 @@ from editing the settings file, **and 0.33.0 `Edit(**/.orrery/local/config.json)
 for this machine's one, with eight more that keep a session off the records the
 gates read: `.orrery/local/*.tsv`, `deny.json`, `sessions/**`, `doctor/**`,
 `work/**`, `onboard/install-record.json`, `.orrery/deny-declined.json` and the legacy `.claude/orrery-deny.json`. The
-process guard refuses the same writes from the first session after install;
+process guard, under strict, refuses the same writes from the first session after install;
 merge again to make the rules the boundary.
 
 **Then merge it again after an update.** This is not a step you finish. Every
@@ -267,7 +303,7 @@ startup line and in the doctor's list alike. **Commit that file.** It is your
 team's decision rather than your laptop's: committed, it holds for everyone in
 the repository and it turns up in a pull request where someone can push back on
 it, which is the only review a deliberately widened gap gets. To un-decline a
-rule, edit the file yourself and commit that — a session is refused it, since
+rule, edit the file yourself and commit that — under strict or the merged rules a session is refused it, since
 the file silences a warning. If you would rather keep the decision to
 your own machine, add the path to your `.gitignore` in the same edit — Orrery
 never edits that file, so nothing else will.
@@ -438,17 +474,24 @@ recommendation about your project.
 
 ## A pull request needs the work's record, and an auditor before it
 
-`hooks/process-guard.sh` refuses `gh pr create` until two things hold, in a
-project whose `.orrery/config.json` declares `"tracker": "github"`. In a
-project that declares none — the default, and the only mode for a host with no
-GitHub origin — the act is instead a branch's **first push** — no
-remote-tracking ref for it yet, a URL for a remote, or `-u` — and the record
-must be in the pushed branch. (A declared `github` with an origin that is not
-on GitHub gets neither gate; `doctor` and the session start say so.) The audit there
-counts from the branch's first reflog entry; later pushes pass, and so does a
+Only under `"guards": "strict"`: `hooks/process-guard.sh` then refuses
+`gh pr create` until two things hold, in a project whose `.orrery/config.json`
+declares `"tracker": "github"`. In a project that declares none — the default,
+and the only mode for a host with no GitHub origin — the act is instead a
+branch's **first push** — no remote-tracking ref for it yet, a URL for a
+remote, or `-u`. The record must be on disk by default, and in the pushed
+branch only where the project commits its records. (A declared `github` with an origin that is not
+on GitHub gets neither gate; `doctor` and the session start say so.) The verdict there
+is read as for a pull request, about the pushed branch; later pushes pass, and so does a
 push straight to the default branch, which this gate does not serve.
 
-**The record of the work is committed.** Each piece of work keeps a record in
+**Either act names its branch.** A command can change the tree's branch before
+it runs, so the gate never reads the branch from the tree: open the pull
+request as `gh pr create --head <branch> …`, with `--head` first and named once
+in the call, and push as `git push -u <remote> <branch>` — never `HEAD`, nor a
+bare `git push`. Anything else is refused, and the refusal says how to write it.
+
+**The record of the work is written.** Each piece of work keeps a record in
 its own tree, `.orrery/work/<work>/retrospective.md`, where `<work>` is the
 worktree's name, or the branch on the main checkout:
 
@@ -457,21 +500,25 @@ worktree's name, or the branch on the main checkout:
 ```
 
 That writes the spend table from the session's own transcripts — model, tokens
-and tool calls per stage — and the line. Commit it with the work. It travels in
-the pull request and reaches the default branch with the merge, which is the
-closing act; re-run it before a later push and it refreshes. Work that ends
-without merging is closed on its branch with
+and tool calls per stage — and the line; re-run it before a later push and it
+refreshes. Work that ends without merging is closed with
 `record.sh close refused|withdrawn|answered|enacted --why "…"`, once.
 
-**Or keep records off the branch.** Add `.orrery/work/` to your own
-`.gitignore` — your edit; Orrery never makes it. The gate then accepts a record
-on disk, and records are in no branch. Each one is written in its worktree,
-and a hook copies it, each time it is written, to the main checkout's
+**By default records stay off the branch.** The gate accepts a record on disk,
+and records are in no branch. Each one is written in its worktree, and a hook
+copies it, each time it is written, to the main checkout's
 `.orrery/local/work/<work>@<when its branch began>/` — or `@<its first own
 commit>`, or the name alone when neither is known — and that copy outlives
 `git worktree remove`. A record written some other way than `record.sh` or
-the Write and Edit tools is copied the next time either runs. `doctor` says
-where they are on every run.
+the Write and Edit tools is copied the next time either runs. `doctor --all`
+says where they are.
+
+**Or commit them.** Declare `"records": "committed"` and the record is
+committed with the work: it travels in the pull request and reaches the default
+branch with the merge, which is the closing act, and the gate asks for it in
+the branch the pull request names (`--head`) — or, with no tracker, in the
+pushed branch. A repository that already
+tracks its records needs no declaration.
 
 The reason is a measurement, not a preference: across three projects in one
 week, 179 issues closed and 218 pull requests merged with **two** retrospectives
@@ -480,15 +527,22 @@ noticed. Until this release that refusal sat on `gh issue close`, with a copied
 workflow reopening what a merge closed bare; both are gone, and closing an issue
 is yours again.
 
-**The latest audit in this session since its last pull request passed.** Every
-route in `plan`, the smallest included, ends with that audit before the change
-heads for the default branch; the guard is what makes the sentence hold where it
-can see the session. It reads the verdict the call log records when the auditor
-finishes: CLEAN or MINOR FINDINGS opens the pull request; BLOCKING FINDINGS, an
-unreadable verdict line, or an auditor still owed a verdict refuses it. With the
-log switched off this half passes everything through. After updating the plugin,
-restart running sessions: one begun before the update has no verdict recorder
-and is refused until it restarts.
+**The latest verdict about the change it carries passed.** Every route in
+`plan`, the smallest included, ends with that audit before the change heads for
+the default branch. The auditor is briefed with a commit and names it under
+`## Audited`; the call log keeps that commit with the verdict, and the guard
+compares that commit's change — its edits since it left the default branch,
+the work's record set aside — with the branch being opened, `--head` included.
+In whichever session it was recorded: CLEAN or MINOR FINDINGS opens the pull
+request; BLOCKING FINDINGS, an unreadable verdict line, or no verdict about
+this change refuses it. A rebase keeps the verdict when it leaves the change's
+lines and the three around each edit as they were; one that changes a line that
+close to an edit voids it, as does any edit after the audit but the record — so
+the work is committed before it is audited.
+With the log switched off this half passes everything through. After updating
+the plugin, restart running sessions: one begun before the update still holds
+the old auditor, whose report names no commit, and is refused until it
+restarts.
 
 **And there is a way past both, which writes itself down:** the owner's word,
 quoted.

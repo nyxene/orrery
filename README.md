@@ -4,17 +4,25 @@
 
 **A Claude Code plugin built to follow a method for software written by AI agents and directed by people.**
 
-Consensus planning · fan-out execution · debt that gets paid ·
-rules earned from real incidents · guards that fire before every shell call
+Consensus planning · fan-out execution · mess fixed where it is found ·
+rules earned from real incidents · guards you switch on with one line
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.35.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.0-informational.svg)](CHANGELOG.md)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-8A63D2.svg)](https://claude.com/claude-code)
 [![Gates](https://github.com/nyxene/orrery/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nyxene/orrery/actions/workflows/ci.yml?query=branch%3Amain)
 
 </div>
 
 ---
+
+> **Nothing below refuses or asks by default.** Every refusal, stop and
+> session-start notice described below — the Bash, Agent and process guards, the
+> pull-request gate, the stop before the first compaction, the notices about
+> settings and deny rules — happens only in a project whose `.orrery/config.json`
+> declares `"guards": "strict"`. Without that line Orrery loads its canon,
+> rules, skills and agents and stays out of the way. To try strict mode in one
+> shell, set `ORRERY_GUARDS=strict`.
 
 ## The problem it is built around
 
@@ -43,7 +51,8 @@ Then spend five minutes on **[install/into-project.md](install/into-project.md)*
 The skills read a handful of facts from your project's `.orrery/config.json` —
 your tracker, your labels, your gates — instead of guessing, and that page says
 exactly what to declare. Without a tracker, records, handoffs and debt are files
-in `.orrery/work/`. A library that hard-codes one project's labels is
+in `.orrery/work/`, kept on your machine and out of git unless you declare
+`"records": "committed"`. A library that hard-codes one project's labels is
 wrong in every project but one, and wrong silently.
 
 ## The fourteen skills
@@ -53,14 +62,14 @@ its moment arrives.
 
 | | Skill | What it is for |
 |---|---|---|
-| 🎯 | **`frame`** | Turn a wish into a stated goal, before any planning starts |
+| 🎯 | **`frame`** | Turn a plain request or a wish into a stated goal — researched, restated, every open question asked at once — before any planning starts |
 | 🗺️ | **`plan`** | A plan someone else can execute, checked by as many independent agents as the stake earns |
-| 🔨 | **`build`** | Execute an approved plan across parallel agents, with an independent audit before commit |
+| 🔨 | **`build`** | Execute the plan `plan` ruled across parallel agents, with an independent audit before merge |
 | 🔍 | **`review`** | Review a diff you did not write, through the same gate that reviews plans |
 | 🩺 | **`diagnose`** | Find the cause, starting from a command that can prove it is gone |
 | ✅ | **`verify`** | Turn "should work" into a command that was run and read |
 | ✂️ | **`pare`** | Take the smallest solution that actually works |
-| 📋 | **`debt`** | File the mess you chose not to fix — and pay two down every feature task |
+| 📋 | **`debt`** | File what the owner chose to defer — the default is to fix it in the change that found it |
 | 🧭 | **`doctor`** | Check the plugin is actually loaded and current, not just installed |
 | 🚪 | **`onboard`** | Bring Orrery into a project, or an older install onto this version — settings drafted, one script to run |
 | 📮 | **`feedback`** | Report friction with the tooling itself, sanitized, and only on your word |
@@ -85,16 +94,19 @@ charges, not staking a claim on the work.
   consensus-planning loop, and the independent audit that runs before anything
   is committed. Drafting a plan is not one of them — `plan` writes in the
   session that invoked it, and spends agents only on reading what it wrote.
-- **Nine hooks** — three guards (a Bash guard with a mutation-tested case
-  corpus, an agent guard, and a process gate that refuses to open a pull
+- **Ten hooks** — three guards (a Bash guard with a mutation-tested case
+  corpus, an agent guard, and a process gate that in strict mode refuses to open a pull
   request — or, with no tracker, a branch's first push — before the work's
-  record is committed and the latest audit passed), two
+  record is written and the latest audit passed), two
   loaders for the canon and for scoped rules, a prompt that catches unfinished
   work before a context reset takes it, a reporter that tells you when your
   project's copy of the deny-list has fallen behind the one shipped here, a
   recorder of which tools were called, on by default and kept on your machine,
-  and an archiver that keeps a work's records past its worktree where your
-  project chooses not to commit them.
+  an archiver that keeps a work's records out of git and past its worktree,
+  unless your project declares that it commits them, and a progress keeper
+  that has every subagent write down what it has finished as it goes, so one
+  that dies — no connection, no battery, no tokens — is resumed and not
+  restarted.
 - **A deny-list** — 131 deny rules covering system paths, secret files and
   destructive git, additive to your existing settings and safe on any repo.
 
@@ -115,7 +127,8 @@ does not model, no pattern in it can match — and a guard that finds nothing
 looks exactly like a guard that read the command and approved it. So it refuses
 instead, names the platform, and says what would have to change. You do not get
 a degraded guard; you get a stopped one, at the first command rather than after
-the one that mattered.
+the one that mattered. That is the guard where your project declares
+`"guards": "strict"`; without that line it refuses nothing on any platform.
 
 ### Windows support is planned
 
@@ -132,7 +145,7 @@ worth stating as a plan and not as an aspiration:
   spellings, and a CI runner to hold them, since a guard proven on one platform
   says nothing about another.
 
-Until that lands the guard refuses every command on Windows and names the
+Until that lands the guard, in strict mode, refuses every command on Windows and names the
 platform in the refusal. That is deliberate: a stopped guard is legible, a
 silent one is not.
 
@@ -178,9 +191,9 @@ but GitHub, and nothing is sent to this project.
 
 - **Your own `gh` login is used in exactly two cases: the project declares
   `"tracker": "github"`, or its `origin` is on GitHub.** With the tracker
-  declared, `onboard` files its issue and `sharpen`'s claims check reads your
-  label list through `hooks/tracker.sh` into `gh issue` and `gh label`, `debt`
-  calls `gh issue` directly, and the pull-request gate fires on `gh pr create`.
+  declared, `onboard` and `debt` file their issues and `sharpen`'s claims check
+  reads your label list through `hooks/tracker.sh` into `gh issue` and
+  `gh label`, and in strict mode the pull-request gate fires on `gh pr create`.
   With a GitHub origin, `onboard` reads the repository's rulesets and opens its
   pull request, `review` reads a pull request
   with `gh pr diff` and `gh pr view`, and `handoff` lists pull requests. With
@@ -235,7 +248,7 @@ gh release verify v0.30.4 -R nyxene/orrery
 
 <div align="center">
 
-Version 0.35.0 · Canon, fourteen skills, three agents, 23 rules, nine hooks
+Version 1.0.0 · Canon, fourteen skills, three agents, 23 rules, ten hooks
 
 [MIT](LICENSE) © Evgeniy Kovrov
 

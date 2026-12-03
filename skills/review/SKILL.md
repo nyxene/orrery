@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review a diff you did not write — a PR, a branch, a commit range, or working changes — through the same gate that reviews plans. Use when asked to review, when inheriting someone else's change, or before approving anything. Not for reviewing your own work in flight (that is `build`'s audit gate) and not for planning (use `plan`).
+description: Review a diff you did not write — a PR, a branch, a commit range, or working changes. Not for your own work in flight (that is `build`'s audit gate) and not for planning (use `plan`). Use when asked to review, when inheriting someone else's change, or before approving anything.
 argument-hint: "[--deep] [PR number | branch | commit range | paths]"
 ---
 
@@ -77,10 +77,14 @@ their tier and the scope, then wait for the go-ahead. One agent does not need it
    Whatever the route, say so explicitly when data, money, security or
    irreversibility is in scope — that takes maximum effort on its own, and the
    agent is told to apply it regardless of route.
-2. **On `audited`, brief `auditor` in the same batch** for what `critic` does not
-   own: claims against primary sources, and licensing or IP exposure of anything
+2. **On `audited`, brief `auditor` in the same batch**, with `model` as
+   `build`'s audit row names, for what `critic` does not own: claims against primary sources, and licensing or IP exposure of anything
    third-party the diff introduces. Two independent checks — an agent that has
-   read the other's verdict is less independent, not more.
+   read the other's verdict is less independent, not more. Brief it with the
+   reviewed head's full commit id, read through `git diff <base>...<id>` and
+   `git show <id>:<path>`: it names that commit under `## Audited`, and the
+   pull-request gate binds its verdict to that commit's change. A review of
+   uncommitted changes names no commit, so its verdict opens no gate.
 3. **Do not fix anything.** This skill produces a ruling. Acting on it is a
    separate decision and often the author's, not yours.
 
@@ -92,10 +96,12 @@ its findings are already tracked — `<base>/../../hooks/tracker.sh list --searc
 <words>`, `<base>` being the directory this skill was loaded from. A CRITICAL
 that duplicates an open item is a different fact than a new one.
 
-Anything real that is **not** being fixed here goes to the debt register through
-`debt` before this skill reports done. A review whose findings evaporate
-when the conversation ends has reviewed nothing — and a review is the second
-richest source of debt a project has, after an audit.
+A real finding is fixed in the change under review, by whoever acts on this
+ruling — never filed by your own choice. Where a fix is large or leads away from
+that change, it is still fixed there, and the report says what it cost. It goes
+to the debt register, through `debt`, only on the owner's word to defer it,
+given before or during the fix. A review whose findings evaporate when the
+conversation ends has reviewed nothing.
 
 ## What this is not
 

@@ -2,7 +2,7 @@
 rule: nothing goes outward without its own command — approving the mechanism is not it
 scope: process
 canon: 1
-evidence: "a deploy went live off a mechanism approval that was never a publish command; the unreleased draft was publicly reachable until an urgent takedown, and external copies may outlive any revert. The opposite error followed: a finished commit was withheld from the project's own remote as though pushing there were exposure"
+evidence: "a deploy went live off a mechanism approval, never a publish command; the unreleased draft was publicly reachable until an urgent takedown, and external copies may outlive any revert. Then the opposite: a finished commit withheld from the project's own remote as though pushing there were exposure"
 ---
 
 An action that makes anything reachable outside the repository — publishing a

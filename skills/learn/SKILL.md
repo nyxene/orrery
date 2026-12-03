@@ -1,6 +1,6 @@
 ---
 name: learn
-description: Turn an incident into a rule. Invoke the moment something breaks in a way that will recur, or the user corrects how you work — while the cause is still known. Writes a provenance-carrying rule into this project's own rules layer; nothing leaves the repository unless the project has declared an incident inbox.
+description: Turn an incident into a rule. It goes into this project's own rules layer; nothing leaves the repository unless the project declared an incident inbox. Invoke the moment something breaks in a way that will recur, or the user corrects how you work — while the cause is still known.
 argument-hint: "[what happened, in one line]"
 ---
 
@@ -76,9 +76,10 @@ evidence about a past decision, never a veto over the person directing the work.
 - **Something a script can enforce.** If a linter, type-checker, or CI gate can
   catch it, add the gate. A rule that a machine could enforce is a rule that
   will be forgotten.
-- **Mess left behind.** A shortcut you took, duplication you introduced, a
-  stale comment — that is debt, not a rule. Rules are lessons about *how to
-  work*; debt is *what we left in the code*.
+- **Mess left behind.** A shortcut you took, duplication you introduced — that
+  is fixed in the change that found it, or filed as debt on the owner's word;
+  it is not a rule. Rules are lessons about *how to work*; debt is *what the
+  owner chose to leave in the code*.
 - **A one-off.** If it cannot recur, there is nothing to prevent.
 - **Friction with Orrery itself** — a guard that refused something reasonable, a
   skill that fired wrongly, a rule whose advice was wrong. That is `feedback`,

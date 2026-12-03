@@ -1,6 +1,6 @@
 ---
 name: doctor
-description: Check whether orrery is actually loaded and current in a host project — enabled on the checked-out branch, cache matching the marketplace source, no conflicting global install, and no leftover `orrery-method` plugin. It also reports whether any of it is actually being *used* here — which skills fired, whether agent spawns carried a type, and whether the pull-request gate a hook cannot be is installed. Invoke on "doctor", "is orrery working", "check the plugin install", "why isn't the plugin loading", "is anyone using this", or after installing or updating the plugin as a health check independent of any specific symptom.
+description: Check orrery is loaded, current and used in a host project — enabled, cache in step, no conflicting install, which skills fired. Invoke on "doctor", "is orrery working", "check the plugin install", "why isn't the plugin loading", "is anyone using this", or after installing or updating the plugin.
 argument-hint: "[optional: a project path, default is the current one]"
 ---
 
@@ -59,7 +59,7 @@ record of their work.
 
 The deny-list check calls `hooks/permissions-check.sh --report` rather than repeating
 the comparison; the same script runs as a `SessionStart` hook and says it once
-per session. It exists because the deny rules in `hooks/permissions.json` are
+per session under strict. It exists because the deny rules in `hooks/permissions.json` are
 merged into your project's settings **by hand**: the plugin updates itself,
 that copy does not, and nothing else reports the gap — an install can sit
 dozens of rules behind with every other check here green. `--report` compares
@@ -127,21 +127,25 @@ news.
   `general-purpose`, so no role's model or tool list applied. Pass the role as
   `subagent_type` (`orrery:critic`, `orrery:auditor`, …) when spawning.
 - **Config: missing** — a GitHub remote, no `.orrery/config.json` and no tracker in `.orrery/local/config.json`, so the
-  tracker reads as none and the guard gates a branch's first push rather than
+  tracker reads as none and the guard, under strict, gates a branch's first push rather than
   `gh pr create`. Declaring `"tracker": "github"` is the project's edit to make;
-  the model may not write that file. **malformed** — it does not parse, and every
+  the model does not write that file. **malformed** — it does not parse, and every
   declaration in it reads as its default.
 - **planDirectory: retired, still declared** — no skill reads it; a plan is the
   work's item, `.orrery/work/<work>/item.md`. Removing the key is the person's
-  edit, in whichever config file the line names; the model may not write either.
+  edit, in whichever config file the line names; the model writes neither.
   Plans already in that folder stay as history.
+- **debtLabels, debtPool: retired, still declared** — `debtLabels` is read only
+  while `areas` is absent (legacy mode, when session start shows it); `debtPool`
+  by nothing. Moving or removing the key is the person's edit, in the file named.
 - **Old files: n left** — files a hook used before `.orrery/` existed, copied
   once and read no more. Safe to delete once the old rows are not wanted.
 - **Records: r/n** — of the changes on the default branch in the window, how
   many brought `.orrery/work/*/retrospective.md`. Counted, not failed: a waived
   gate, a change from before records, or a rebase merge — several commits per
-  work, one carrying the record — explains a gap. Not counted where the
-  project ignores `.orrery/work/`.
+  work, one carrying the record — explains a gap. Not counted where records
+  are kept out of git, which is the default. A project that commits them and
+  still carries Orrery's old exclude line is told so.
 - **PR gate: missing** — nothing in the host's workflows refuses a pull request
   that names no issue, and no hook can see a merge. Install it per
   `install/into-project.md`. **own (unverified)** means a workflow reads the
@@ -176,3 +180,14 @@ the ambiguity costs is the third state, `failed to load`, which no boolean can
 express. Where it cannot be ruled out the report says so —
 `enabled (load failure not ruled out)` — rather than printing a clean pass or
 attributing a neighbour's failure to this project.
+
+## What the script prints
+
+By default `check-install.sh` prints only what is broken: the heading, each
+failing line with its detail, and the verdict — two lines on a healthy install.
+`--all` prints every line described above, including the deny-list decline
+command and the usage rows. Shipped deny rules missing from the project's
+settings fail the run only where the project declares `"guards": "strict"`;
+elsewhere the list is a default the project may leave, and the line appears
+under `--all` only. The session-start notices this file mentions are likewise
+said only in strict mode.

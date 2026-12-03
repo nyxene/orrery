@@ -6,7 +6,7 @@ evidence: "cost multiplies with agent count in a parallel fan-out, so the number
 
 Before spawning any parallel research or planning agents — multiple `Agent` calls in one message, or a `Workflow` fan-out — propose the number of agents, the model tier for each, and the estimated scope of work, then wait for explicit confirmation before launching.
 
-The agents of one fan-out serve one task — drafts or parts toward a single result. Parallel agents never carry several tasks in flight at once.
+The agents of one fan-out serve one task — drafts or parts toward a single result. A feature's separate tasks may run at the same time only as separate works, in the order `build` states; that is not one fan-out, and this rule asks for no confirmation per task.
 
 **Why:** the person directing the work wants control over the cost and scope of multi-agent work before it's committed, not after the fact. This applies specifically to *parallel* research/planning fan-outs, where cost multiplies with agent count, not to a single sequential agent call whose cost is already obvious.
 

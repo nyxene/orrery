@@ -9,10 +9,10 @@ watcher, a test loop, a preview — and to wait for or kill the children of
 anything it runs, before it reports. Its report names what still runs, which
 should be nothing. A worktree's processes end with the worktree's work.
 
-**Why:** the canon says the same to every session, and a subagent never reads
-it — the canon loads at session start, and a spawned agent gets the brief and
-nothing else. So the duty reaches an agent only through the words someone wrote
-for it, which is the one place this rule loads: the agents scope, at the spawn.
+**Why:** the canon says the same to every session and every subagent — it loads
+at both starts — as one law among all of its laws. The duty reaches an agent
+about its own task only through the words someone wrote for it, which is the
+one place this rule loads: the agents scope, at the spawn.
 The obvious alternative, trusting the agent's own account, fails in exactly the
 case that matters. A test that starts a shell, `jq` and a helper process and
 returns a green result has no reason to mention the helpers; orphans of that

@@ -33,8 +33,9 @@ costs you less and reaches the same place.
   a maintenance cost with no reader.
 - **A second way to do something that already works.** Two paths to one outcome
   is the failure this library is built to prevent.
-- **Anything that makes a guard permissive by default.** The guards fail closed
-  on purpose; widening one needs an argument, not a patch.
+- **Anything that makes a guard permissive in strict mode.** The guards are off
+  until a project declares `"guards": "strict"`; where it has, they fail closed
+  on purpose, and widening one needs an argument, not a patch.
 
 ## Before you open a pull request
 

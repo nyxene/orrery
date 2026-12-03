@@ -1,6 +1,6 @@
 ---
 name: onboard
-description: Bring Orrery into a project, or move an older install onto this version — read the project, ask the owner only what is theirs to decide, draft the settings, and hand them one script to run. Invoke on "onboard", "add orrery to this project", "set up orrery here", "upgrade orrery in <project>", or before a project's first session under Orrery. Not a health check of an install that already works — that is `doctor`.
+description: Bring Orrery into a project, or upgrade an install, asking the owner only what is theirs. Not a health check of a working install — that is `doctor`. Invoke on "onboard", "add orrery to this project", "set up orrery here", "upgrade orrery in <project>", or before a first session under Orrery.
 argument-hint: "[project path, default the current project]"
 ---
 
@@ -14,7 +14,8 @@ asks the owner the rest once, and ends with a checklist.
 
 **The session writes no project file.** It drafts; the owner runs
 `onboard.sh` from a terminal. What it writes — the settings that switch gates, the
-deny list — a session is denied, and that is the point.
+deny list — a session is denied under `"guards": "strict"` or once that list is
+merged, and that is the point.
 
 ## Where it runs
 
@@ -38,7 +39,7 @@ from; the tracker is reached as `<that directory>/../../hooks/tracker.sh`.
 |---|---|---|
 | The install | `doctor`'s `check-install.sh <project>` | version, scope, cache, config in force, missing deny rules, leftovers, PR gate, ignored records |
 | The script's view | `onboard.sh check <project>` | the same, plus what `prepare` and `update` would do |
-| Declarations to migrate | the project's `CLAUDE.md`, `CLAUDE.local.md` | language, gates, areas and debt pool (`areas`, `debtPool`; never the retired `debtLabels`), branch flow — prose that 0.32 stopped reading; a plan folder named there is reported as retired, not migrated — the plan is the work's item |
+| Declarations to migrate | the project's `CLAUDE.md`, `CLAUDE.local.md` | language, gates, areas (`areas`; never the retired `debtLabels` or `debtPool`), branch flow — prose that 0.32 stopped reading; a plan folder named there is reported as retired, not migrated — the plan is the work's item |
 | Gates | CI workflows, `package.json`, `Makefile`, `scripts/` | `qualityGates` |
 | Tracker and host | the `origin` remote; the `tracker` the config in force declares | the code host, and the tracker's default |
 | Labels | only where the config in force already declares `tracker: github`: `<that directory>/../../hooks/tracker.sh -C <project> labels` | which of the method's labels the tracker lacks |
@@ -50,7 +51,8 @@ State what you found; do not ask what the repository already says.
 
 | Question | Default, and why |
 |---|---|
-| Tracker | `github` when `origin` is on GitHub; none otherwise. Without one, records and debt are files and the gate moves to a branch's first push |
+| Tracker | `github` when `origin` is on GitHub; none otherwise. Without one, debt is a file register and, in strict mode, the gate moves to a branch's first push |
+| Records in git or on this machine | on this machine — the default, nothing to declare. `"records": "committed"` where the team wants each work's item and record in the repository; one that already tracks them keeps doing so |
 | Output language | what the project's `CLAUDE.md` declares, else English |
 | Settings committed or on this machine | committed for a private or team repository — reviewed, seen by everyone; **local** for one that is or will be public, or one person's |
 | Install scope | `local` — this machine, this project. `project` puts `enabledPlugins` in the committed settings for a team; `user` enables it in every repository, so avoid it |
@@ -81,8 +83,8 @@ Then draft, for the owner to run, never run yourself:
 
 ```
 onboard.sh check    <project>
-onboard.sh prepare  <project> --config <draft> --mode committed|local [--pr-gate]
-onboard.sh update   <project> [--records-ok]
+onboard.sh prepare  <project> --config <draft> --mode committed|local [--pr-gate] [--keep-existing] [--exclude-work]
+onboard.sh update   <project>
 onboard.sh rollback <project>
 ```
 
@@ -93,14 +95,16 @@ onboard.sh rollback <project>
 | Deny list | merged into `.claude/settings.json`, same pull request | merged into `.claude/settings.local.json` — this machine only |
 | `orrery-method` entries | removed | — |
 | `--pr-gate` | copies the PR-names-an-issue workflow where the tracker is GitHub and the project has no gate of its own; says so when it copies nothing | — |
+| `--keep-existing` | refused | an existing `.orrery/local/config.json` is left as it is, and `--config` is needed only where there is none |
+| `--exclude-work` | taken, does nothing | ignores `/.orrery/work/` in the repository's `info/exclude` now instead of at the first record written — the default either way, and nothing where the project commits its records |
 | How | a commit on a branch, from a worktree of its own; an issue through `tracker.sh` where the tracker is `github`; on a GitHub origin, a push and a pull request closing that issue. With no GitHub origin it stops at the commit and names the branch — the pull request is the owner's to open | written at once |
 
 **Order: `prepare`, merge its pull request, then `update`.** `update` refuses until
-the settings are in force, and refuses while the default branch's recent merges carry
-no `.orrery/work/*/retrospective.md`: since 0.32 the gate refuses a pull request
-without one, so a project whose agents open pull requests without writing a record
-would be stopped. Say that to the owner in those words; `--records-ok` is theirs to
-add once they know. `update` saves the install record first; `rollback` puts it back.
+the settings are in force. It no longer looks at records: the gate that asks for one
+fires only under `"guards": "strict"`, and `--records-ok`, which waived that check, is
+still taken and ignored. Every `update` that goes through saves the install record from
+before it, and the last two are kept; `rollback` puts back the newest one not rolled back to yet, so a second
+`rollback` goes one version further.
 
 **After an update that adds deny rules**, run `prepare` again in the same mode. In
 committed mode, with the settings already on the default branch, it leaves them as

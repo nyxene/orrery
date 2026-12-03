@@ -2,7 +2,7 @@
 rule: when a tool refuses, make it print why before deciding why — and probe the path that failed, not the one that is easy to run
 scope: craft
 canon: 3
-evidence: "four wrong conclusions about one platform sandbox in a single session. A credential directory was opened on the theory that a deny rule was blocking a tool, and a written justification for the weakening shipped with it — the error message had named a different file all along. The narrowing that followed was verified with calls typed at a prompt, while the path that actually failed was the same tool invoked inside a gate. Rewriting that gate to print its error produced the real cause on the first run. Cost was three changes to one settings line, two of them reversing each other, and a justification for a weakening that did not exist merged twice"
+evidence: "four wrong conclusions about one platform sandbox in one session: a credential directory opened, with a written justification, though the error message named a different file; the narrowing then checked by calls at a prompt, not through the gate that failed"
 ---
 
 A tool that refuses usually says why. Read that before forming a theory, and
@@ -35,6 +35,16 @@ platform is load-bearing, fetch the platform's own documentation and quote it;
 a sentence in your own notes is a claim, not a source. And when a plan rests on
 one asserted fact, check that fact first, not last — the check is minutes and
 the plan may be hours.
+
+**The incident:** four wrong conclusions about one platform sandbox, in a single
+session. A credential directory was opened on the theory that a deny rule was
+blocking a tool, and a written justification for the weakening shipped with it
+— the error message had named a different file all along. The narrowing that
+followed was verified with calls typed at a prompt, while the path that actually
+failed was the same tool invoked inside a gate. Rewriting that gate to print its
+error produced the real cause on the first run. It cost three changes to one
+settings line, two of them reversing each other, and a justification for a
+weakening that did not exist, merged twice.
 
 **Related:** `rules/process/a-command-proves-only-the-question-it-asked.md` is
 the reporting half of this — it governs what a green result licenses you to say,

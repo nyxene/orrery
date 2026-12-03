@@ -1,7 +1,7 @@
 ---
 rule: a skill shipped in a library names what the host project must declare, and never bakes one project's labels, paths, issue numbers or write destinations into itself
 scope: craft
-evidence: "a library skill queried an issue label spelled the way one host project spelled it; in any other host the query returns an empty list, indistinguishable from a clean backlog — caught in audit before first install, so it cost nothing. A second skill in the same library named a fixed repository in a create command: an agent working in an unrelated project filed an issue into it, the repository's owner read the arrival as an intrusion, and it had to be deleted"
+evidence: "two incidents: a skill queried a label spelled the way one host spelled it, empty everywhere else and read as a clean backlog, caught in audit; another named a fixed repository in a create command, and an agent in an unrelated project filed an issue into it"
 ---
 
 A library skill states the distinction it owns and delegates the vocabulary. It
@@ -68,3 +68,11 @@ from acting, and the misreading happens in a session nobody else will ever read.
 
 A skill may still hard-code the *distinction* — what counts as debt, what counts
 as a rule. That part is the same everywhere and is why the skill exists.
+
+**The incidents:** a library skill queried an issue label spelled the way one
+host project spelled it; in any other host the query returns an empty list,
+indistinguishable from a clean backlog. It was caught in audit before the first
+install, so it cost nothing. A second skill in the same library named a fixed
+repository in a create command: an agent working in an unrelated project filed
+an issue into it, the repository's owner read the arrival as an intrusion, and
+it had to be deleted.

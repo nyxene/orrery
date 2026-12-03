@@ -1,7 +1,7 @@
 ---
 rule: an operation the director reserved is run alone and announced, never as one line inside a batch run for another purpose
 scope: git
-evidence: "a reserved branch deletion was executed inside a six-line block whose stated purpose was running the quality gates; nothing was lost, because the branch was a rebuildable artifact already published, but the reservation was overridden and had to be reported after the fact rather than asked about before it"
+evidence: "a reserved branch deletion ran inside a six-line block whose stated purpose was running the quality gates; nothing was lost, because the branch was a rebuildable artifact already published, but the reservation was overridden and had to be reported after the fact, not asked about before"
 canon: 1
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: diagnose
-description: Find the cause of a bug or a performance regression, starting from a command that can prove it is gone. Invoke on "diagnose", "debug this", "why is this failing", "it's slow now", or any report that something is broken, throwing, hanging, or wrong. Not for proving a fix afterwards — that is `verify`.
+description: Find the cause of a bug or performance regression, starting from a command that can prove it is gone. Not for proving a fix — that is `verify`. Invoke on "diagnose", "debug this", "why is this failing", "it's slow now", or any report that something is broken, throwing, hanging, or wrong.
 argument-hint: "[the symptom, in the words it was reported in]"
 ---
 
@@ -124,7 +124,7 @@ local it looks: a one-line fix to a login check after a bad deploy is all of
 those at once. Only past that does the shape below apply:
 
 - **Local and obvious** — fix it here, and add the regression test in the same
-  change. This is not a skipped plan: it is `plan`'s `inline` route, which is
+  change, where the project has tests. This is not a skipped plan: it is `plan`'s `inline` route, which is
   defined as *plan here, in this session, and say you did*. `plan`'s description
   claims every change including a one-line one, and it means the pricing, not an
   agent — the two read as contradicting each other and do not. Say you took the
@@ -137,7 +137,9 @@ those at once. Only past that does the shape below apply:
 
 The regression test comes from the loop you already built. If the loop was a
 throwaway script rather than a test, this is where it becomes one — a bug that
-was reproducible once and is not pinned will return unannounced.
+was reproducible once and is not pinned will return unannounced. Where the
+project has no tests, none is invented for it: the reproducing
+command is recorded in the report instead.
 
 ## Instrument rather than speculate
 
@@ -161,9 +163,13 @@ model, not about the next variant.
 
 ## Finish
 
-- The regression test is **seen failing, then passing**. A test written after
-  the fix and green on its first run has proven nothing about the bug.
+- The regression test — or, with no tests in the project, the reproducing
+  command — is **seen failing, then passing**. A test written after the fix
+  and green on its first run has proven nothing about the bug.
 - Probes and scratch scripts are removed. The loop stays if it is a test.
 - The fix is proved with `verify`, not asserted here.
-- A shortcut taken to get there is filed with `debt` at the moment it is taken.
+- A shortcut taken to get there is put right in this change, even when that is
+  large or leads away from the bug; the report says what it cost, and it is
+  filed with `debt` only if the owner, before or during the fix, says to defer
+  it.
 - If the cause was a way of working rather than this code, it is a `learn` rule.

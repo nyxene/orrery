@@ -42,6 +42,9 @@ jobs:
       - name: Waiver suite
         run: ./hooks/waiver.test.sh
 
+      - name: Guards mode suite
+        run: ./hooks/guards-mode.test.sh
+
       # The mutation pass proves the corpus still pins the guard rather than
       # merely running beside it. It takes minutes, so it runs only when the
       # thing it pins is in the diff — same rule as the pre-commit hook.
@@ -80,6 +83,9 @@ jobs:
 
       - name: Work archive
         run: ./hooks/work-archive.test.sh
+
+      - name: Progress
+        run: ./hooks/progress.test.sh
 
       - name: Tracker interface
         run: ./hooks/tracker.test.sh
