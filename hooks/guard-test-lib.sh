@@ -80,6 +80,8 @@ corpus() { # $1 = guard path
   # test a guard whose first decision is whether a field is empty.
   while IFS= read -r line; do
     k="${line%%$'\t'*}"; line="${line#*$'\t'}"
+    # _CORPUS_SHARD=i/n keeps the cases whose line is i modulo n: see corpus_shards.
+    [ -z "${_CORPUS_SHARD:-}" ] || [ $((k % ${_CORPUS_SHARD#*/})) -eq "${_CORPUS_SHARD%/*}" ] || continue
     want="${line%%$'\t'*}"
     case "$want" in deny|allow) ;; *) continue ;; esac
     rest="${line#*$'\t'}"
@@ -93,7 +95,9 @@ corpus() { # $1 = guard path
       out="$(payload "$f1" "$f2" | bash "$1" 2>/dev/null)"
     fi
     got=allow
-    grep -q '"deny"' <<<"$out" && got=deny
+    # The shell's own match, not a grep: one program per case was a fifth of
+    # what a case cost once the guards stopped starting their own.
+    case "$out" in *'"deny"'*) got=deny ;; esac
     if [ "$got" != "$want" ]; then
       fails=$((fails + 1))
       if [ -n "${STOP_AT_FIRST:-}" ]; then [ -z "${KILLERS:-}" ] || echo "$k" >> "$KILLERS"; break; fi
@@ -106,13 +110,46 @@ corpus() { # $1 = guard path
   # path alone is that long, so the marker came out cut short or garbled. A row
   # whose line is not one of the guard's is dropped rather than trusted.
   if [ -n "${COVER_OUT:-}" ]; then
-    awk -v g="@cov@${1##*/}@" -v max="$(wc -l < "$1")" 'FNR == 1 { k = FILENAME; sub(/.*\./, "", k) }
-      { s = $0; while ((i = index(s, g)) > 0) { s = substr(s, i + length(g)); n = s; sub(/@.*/, "", n)
-          if (n !~ /^[0-9]+$/ || n + 0 < 1 || n + 0 > max + 1) continue
-          if (!((n, k) in seen)) { seen[n, k] = 1; print n "\t" k } } }' "$COVER_OUT".* > "$COVER_OUT" 2>/dev/null
+    cover_rows "$1" "$COVER_OUT".* > "$COVER_OUT" 2>/dev/null
     rm -f "$COVER_OUT".*
   fi
   echo "$fails"
+}
+# The whole corpus side by side, a shard a core, for a guard that keeps no state
+# between calls: one case after another, the Bash guard's 710 took about two
+# thirds of its suite's 97 s on the lab Mac. A shard is every n-th case by line, so a case keeps
+# its number, and its coverage rows land in one COVER_OUT as they would from one
+# run. Prints the wrong cases summed; each shard's VERBOSE list goes to stderr,
+# and so does a line for a shard that printed no count, or a count of no shard:
+# a suite turns each stderr line red, so neither reads as a slice that passed.
+corpus_shards() { # $1 = guard path, $2 = scratch prefix
+  local n i v sum=0 pids=""
+  n="${CORPUS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+  case "$n" in '' | *[!0-9]* | 0) echo "corpus_shards: '$n' shards, so no case ran" >&2; echo 1; return ;; esac
+  for ((i = 0; i < n; i++)); do
+    ( _CORPUS_SHARD="$i/$n" COVER_OUT="${COVER_OUT:+$COVER_OUT.s$i}" corpus "$1" > "$2.$i" 2> "$2.$i.err" ) & pids="$pids $!"
+  done
+  for i in $pids; do wait "$i"; done
+  for ((i = 0; i < n; i++)); do v="$(cat "$2.$i" 2>/dev/null)"; cat "$2.$i.err" >&2
+    case "$v" in '' | *[!0-9]*) echo "corpus_shards: shard $i of $n printed no count, so its cases did not run" >&2; v=1 ;; esac
+    sum=$((sum + v)); done
+  [ -z "${COVER_OUT:-}" ] || cat "$COVER_OUT".s* > "$COVER_OUT"
+  echo "$sum"
+}
+# The rows of those traces, keyed by each file's last extension. What an `eval`
+# runs is traced one level deeper, numbered on from the eval's own line, so a
+# guard's `eval` of five assignments read as the four lines after it: every
+# case was said to run the fallback below it, and its mutants ran every case and
+# track before the one that reaches it. Until the next line at the eval's level,
+# the deeper rows are the eval's and dropped. Only an order reads these.
+cover_rows() { # $1 = guard path, then the trace files
+  local g="$1"; shift
+  awk -v g="@cov@${g##*/}@" -v max="$(wc -l < "$g")" 'FNR == 1 { k = FILENAME; sub(/.*\./, "", k); ev = 0 }
+    { s = $0; while ((i = index(s, g)) > 0) { d = 0; while (i - d > 1 && substr(s, i - d - 1, 1) == "+") d++
+        s = substr(s, i + length(g)); n = s; sub(/@.*/, "", n)
+        if (ev && d > ev) continue; ev = 0; c = s; sub(/^[^@]*@ /, "", c); if (c ~ /^eval /) ev = d
+        if (n !~ /^[0-9]+$/ || n + 0 < 1 || n + 0 > max + 1) continue
+        if (!((n, k) in seen)) { seen[n, k] = 1; print n "\t" k } } }' "$@"
 }
 
 report_probes() { # $1 = guard path, $2 = label, $3 = what the probes cover
@@ -185,16 +222,25 @@ mutant_verdict() { # $1 = guard, $2 = line, $3 = mutant file — prints one verd
     if [ -z "$FIRST_CASES" ]; then s="$(awk_span "$1" "$2")"; [ -z "$s" ] || FIRST_CASES="$(awk -F'\t' -v a="${s% *}" -v b="${s#* }" '$1 >= a && $1 <= b && !seen[$2]++ { printf "%s ", $2 }' "$COVER")"; fi
     order=split; [ -n "$FIRST_CASES" ] || order=probes
   fi
-  # Four operators, first one that both changes the line and keeps the file
-  # parseable. Neutralising a grep is preferred over blanking, because blanking
+  # Six operators, first one that both changes the line and keeps the file
+  # parseable. Neutralising a test is preferred over blanking, because blanking
   # a line inside a multi-line condition is a syntax error, not a mutant. An
   # awk `if (` line is made never to hold — blanked, it would not compile, and a
-  # mutant whose awk does not compile is no mutant: it counts as SKIP.
-  for op in 's/grep -q[^;\\]*/false /' 's/grep -q[a-zA-Z]* .*<<<"[^"]*"/false/' 's/^\([[:space:]]*\)if (/\1if (0 \&\& /' 's/.*/:/'; do
+  # mutant whose awk does not compile is no mutant: it counts as SKIP. The
+  # shell's own tests, `[[ … =~ … ]]` and `[[ … == … ]]`, become `false`, the
+  # first on the line; a one-line `case` arm keeps its pattern and does nothing,
+  # where blanking it would be a syntax error. Both need the right-hand side
+  # free of `]`, so a guard names its regular expressions in variables.
+  for op in 's/grep -q[^;\\]*/false /' 's/grep -q[a-zA-Z]* .*<<<"[^"]*"/false/' \
+    's/^\([[:space:]]*\)if (/\1if (0 \&\& /' 's/\[\[ [^=]* =[~=] [^]]* \]\]/false/' \
+    's/^\([[:space:]]*[^[:space:]#(][^)]*)\)[[:space:]].*;;[[:space:]]*$/\1 : ;;/' 's/.*/:/'; do
     sed "${2}${op}" "$1" > "$3"
     cmp -s "$3" "$1" && continue
     bash -n "$3" 2>/dev/null || continue
     ! awk_broken "$3" "$2" || continue
+    # The suite's state for this mutant, made once there is a mutant to run: a
+    # line no operator changes is a SKIP that never reads it.
+    if declare -F mutant_env >/dev/null; then mutant_env "$2"; fi
     case "$order" in
       probes) passes_probes "$3" && passes_corpus "$3" ;;
       split)  passes_corpus "$3" first && passes_probes "$3" && passes_corpus "$3" rest ;;
@@ -207,21 +253,35 @@ mutant_verdict() { # $1 = guard, $2 = line, $3 = mutant file — prints one verd
 
 mutation_pass() { # $1 = guard path, $2 = scratch file to write mutants to
   local guard="$1" tmp="$2" n v killed=0 survived=0 skipped=0 all=0 tried=0
-  local jobs="${MUTATE_JOBS:-1}" lines="" f KILLERS="$tmp.killers"
+  local jobs="${MUTATE_JOBS:-1}" lines="" f KILLERS="$tmp.killers" cand
+  # A pattern grep cannot compile selects nothing and read as survived=0: one
+  # suite's closed its own quote mid-pattern, and a full pass mutated no line.
+  # Said before anything runs, so a pass with nothing to mutate does not first
+  # run the unmutated copy below in full for an answer nobody reads.
+  cand="$(grep -nE "$MUTANTS_RE" "$guard" | cut -d: -f1)"
+  [ -n "$cand" ] || { printf 'no line matches MUTANTS_RE, so nothing was mutated\n'; return 1; }
+  # The dearest first, as far as the coverage can tell: a line no case ran goes
+  # to the probes first, and those took twice what a covered line did, over half
+  # of the mutants of a minute or more. Started last, one is a tail on one core.
+  [ -z "${COVER:-}" ] || [ ! -s "$COVER" ] || cand="$(awk -F'\t' 'NR == FNR { c[$1] = 1; next }
+    { if ($1 in c) b = b " " $1; else a = a " " $1 } END { print a b }' "$COVER" - <<<"$cand")"
   : > "$KILLERS"
-  # Where a suite gives each mutant its own environment, an unmutated copy runs
-  # in that environment too, as one more job: it must pass every case and every
-  # probe, or each mutant is killed by where it ran and `survived=0` means
+  # An unmutated copy runs where the mutants run, as one more job, in the
+  # environment a suite's `mutant_env` gives each: it must pass every case and
+  # every probe, or each mutant is killed by where it ran and `survived=0` means
   # nothing. A `mutant_env` that copied a fixture from a path that did not exist
-  # went one run unnoticed, because both passes it was compared with said 0.
+  # went one run unnoticed, because both passes it was compared with said 0. And
+  # it runs for every suite, not only one with a `mutant_env`: for weeks
+  # the Bash and Agent guards sourced `orrery-config.sh` from beside
+  # themselves, their mutants sat in `$TMPDIR` with nothing beside them, every
+  # mutant refused every call, and both passes reported every line killed.
   # The corpus runs again after the probes, as it does for a mutant they pass.
-  if declare -F mutant_env >/dev/null; then
-    cp "$guard" "$tmp.clean"
-    ( mutant_env 0
-      [ "$(corpus "$tmp.clean")" -eq 0 ] && [ "$(probes "$tmp.clean")" -eq 0 ] \
-        && [ "$(corpus "$tmp.clean")" -eq 0 ] && echo CLEAN ) > "$tmp.clean.v" &
-  fi
-  for n in $(grep -nE "$MUTANTS_RE" "$guard" | cut -d: -f1); do
+  # A case it gets wrong is named on stderr, so a failure here can be read.
+  cp "$guard" "$tmp.clean"
+  ( if declare -F mutant_env >/dev/null; then mutant_env 0; fi
+    [ "$(VERBOSE=1 corpus "$tmp.clean")" -eq 0 ] && [ "$(probes "$tmp.clean")" -eq 0 ] \
+      && [ "$(VERBOSE=1 corpus "$tmp.clean")" -eq 0 ] && echo CLEAN ) > "$tmp.clean.v" &
+  for n in $cand; do
     all=$((all + 1))
     if [ -n "${MUTATE_LINES+set}" ]; then
       case " $MUTATE_LINES " in *" $n "*) ;; *) continue ;; esac
@@ -237,20 +297,14 @@ mutation_pass() { # $1 = guard path, $2 = scratch file to write mutants to
     # command substitution would list the subshell's jobs; polled, because
     # bash 3.2 has no `wait -n`.
     while jobs -rp > "$tmp.running" && [ "$(wc -l < "$tmp.running")" -ge "$jobs" ]; do sleep 0.2; done
-    ( if declare -F mutant_env >/dev/null; then mutant_env "$n"; fi
-      mutant_verdict "$guard" "$n" "$f" ) > "$tmp.$n.v" &
+    ( mutant_verdict "$guard" "$n" "$f" ) > "$tmp.$n.v" &
   done
   rm -f "$tmp.running"
   wait
   rm -f "$KILLERS"
-  if [ -f "$tmp.clean.v" ]; then
-    v="$(cat "$tmp.clean.v")"; rm -f "$tmp.clean" "$tmp.clean.v"
-    [ "$v" = CLEAN ] || { printf 'an unmutated copy fails where the mutants run — no verdict here means anything\n'; return 1; }
-  fi
-  # A pattern grep cannot compile selects nothing and read as survived=0: one
-  # suite's closed its own quote mid-pattern, and a full pass mutated no line.
-  [ "$all" -gt 0 ] || { printf 'no line matches MUTANTS_RE, so nothing was mutated\n'; return 1; }
-  for n in $lines; do
+  v="$(cat "$tmp.clean.v" 2>/dev/null)"; rm -f "$tmp.clean" "$tmp.clean.v"
+  [ "$v" = CLEAN ] || { printf 'an unmutated copy fails where the mutants run — no verdict here means anything\n'; return 1; }
+  for n in $(tr ' ' '\n' <<<"$lines" | sort -n); do
     v="$(cat "$tmp.$n.v")"
     rm -f "$tmp.$n.v"; [ "$jobs" -gt 1 ] && rm -f "$tmp.$n"
     case "$v" in
@@ -260,8 +314,17 @@ mutation_pass() { # $1 = guard path, $2 = scratch file to write mutants to
     esac
     printf 'L%-4s %-9s %s\n' "$n" "$v" "$(sed -n "${n}p" "$guard" | sed 's/^ *//' | cut -c1-70)"
   done
-  printf '\nkilled=%s survived=%s skipped=%s\n' "$killed" "$survived" "$skipped"
+  printf '\nkilled=%s survived=%s skipped=%s candidates=%s\n' "$killed" "$survived" "$skipped" "$all"
   [ -z "${MUTATE_LINES+set}" ] \
     || printf 'mutated %s of %s candidates — the lines this change touched; the full pass runs in CI\n' "$tried" "$all"
+  # A skipped line is a decision no operator could change, so nothing tests it;
+  # more of them than the suite declares in MUTANTS_SKIPPED fails the pass, as
+  # no candidates at all does. A suite that declares none is told so.
+  if [ -z "${MUTANTS_SKIPPED:-}" ]; then
+    printf 'no MUTANTS_SKIPPED declared, so a rise in skipped lines goes unseen\n'
+  elif [ "$skipped" -gt "$MUTANTS_SKIPPED" ]; then
+    printf 'skipped %s, more than the %s this suite declares: a decision line no operator can change\n' "$skipped" "$MUTANTS_SKIPPED"
+    return 1
+  fi
   [ "$survived" -eq 0 ]
 }

@@ -17,11 +17,9 @@ export ORRERY_GUARDS=strict
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/canon-loader.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
-
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/canon-loader-test.XXXXXX")"
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
+tmp="$KIT_TMP"
 # A PATH carrying no jq, for the branch that has to speak up rather than exit
 # 127 into silence. It carries everything else the hook reaches before it gives
 # up: a shadow missing `dirname` too kills the script under `set -e` one line
@@ -30,7 +28,6 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/canon-loader-test.XXXXXX")"
 fakebin="$tmp/nojq"
 mkdir -p "$fakebin"
 for c in cat bash dirname; do ln -s "$(command -v "$c")" "$fakebin/$c"; done
-trap 'rm -rf "$tmp"' EXIT
 
 run() { # $1 = plugin root, empty for unset — prints what the harness would read
   if [ -n "$1" ]; then CLAUDE_PLUGIN_ROOT="$1" bash "$hook" </dev/null 2>/dev/null
@@ -143,10 +140,7 @@ feed() { # $1 = event, $2 = cwd — the payload the harness would send
   printf '{"hook_event_name":"%s","cwd":"%s"}' "$1" "$2" > "$tmp/payload.json"
   env -u CLAUDE_PLUGIN_ROOT bash "$hook" < "$tmp/payload.json" 2>/dev/null
 }
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-repo="$tmp/repo"; mkdir -p "$repo"
-git -C "$repo" init -q -b main
-git -C "$repo" config user.email t@example.invalid; git -C "$repo" config user.name t
+repo="$tmp/repo"; kit_repo "$repo"
 out="$(feed SubagentStart "$repo")"
 if [ "$(jq -r '.hookSpecificOutput.hookEventName' <<<"$out" 2>/dev/null)" = SubagentStart ] \
    && grep -q 'non-negotiable core' <<<"$(context "$out")"; then
@@ -311,5 +305,4 @@ else
   bad "with no canon a SubagentStart payload is still labelled SubagentStart" "$out"
 fi
 
-printf '\n%s cases, %s passing, %s failing\n' "$((pass + fail))" "$pass" "$fail"
-[ "$fail" -eq 0 ]
+kit_done

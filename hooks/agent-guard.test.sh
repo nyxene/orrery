@@ -22,7 +22,9 @@ CASES="$here/agent-cases.tsv"
 # decides with `jq -r` extractions and a `-z` test as much as with greps, and a
 # selector that named only greps would skip half the file and still print
 # `survived=0`.
-MUTANTS_RE='grep -q|jq -r|\[ -z "\$name"'
+MUTANTS_RE='grep -q|jq -r|\[ -z "\$name"|^  eval "\$fields"|^re=|^  case "\$prompt" in|^      if \[\[ \$l =~'
+# How many of those lines no operator can change; more fails the pass.
+MUTANTS_SKIPPED=0
 tmp="${TMPDIR:-/tmp}/orrery-agent-guard-test.$$"
 # A PATH with no `jq` in it, so the missing-jq branch is exercised as written.
 # `cat` and `bash` are the only other things the guard reaches before it gives
@@ -63,6 +65,10 @@ probes() { # $1 = guard path — prints how many it gets wrong
   # loaded at this moment, so this sentence is the only place it arrives.
   out="$(jq -n '{tool_input:{name:"reviewer",prompt:"no send here"}}' | bash "$1" 2>/dev/null || true)"
   grep -q "the person's to rule on" <<<"$out" || fails=$((fails + 1))
+  # A payload the one jq does not read — a `cwd` that is no string — is read a
+  # field at a time, and a brief that sends its report still passes there.
+  out="$(printf '%s' '{"cwd":5,"tool_input":{"name":"reviewer","prompt":"Finish with SendMessage({to: \"main\"})."}}' | bash "$1" 2>/dev/null || true)"
+  grep -q '"deny"' <<<"$out" && fails=$((fails + 1))
   echo "$fails"
 }
 
@@ -82,4 +88,6 @@ fi
 [ "$fails" -eq 0 ] || { echo "corpus is red; fix it before mutating" >&2; exit 1; }
 
 echo
-mutation_pass "$guard" "$tmp"
+# The mutants sit beside a copy of what the guard sources, or none of them runs.
+mkdir -p "$tmp.mut" && cp "$here/orrery-config.sh" "$tmp.mut/"
+mutation_pass "$guard" "$tmp.mut/agent-guard"

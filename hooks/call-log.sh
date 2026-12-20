@@ -107,7 +107,10 @@
 # every failure path here exits 0 silently.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd -P)"
+# This file's directory, by the shell: it runs around every tool call, and each
+# program it starts costs that call 3 to 15 ms on a Mac.
+here="${0%/*}"
+case "$0" in */*) [ -n "$here" ] || here=/ ;; *) here=. ;; esac
 # shellcheck source=hooks/orrery-config.sh
 . "$here/orrery-config.sh"
 
@@ -150,16 +153,30 @@ input="$(cat 2>/dev/null || true)"
 [ -n "$input" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
+# Every field from one jq (one each was seven or eight jq and four tr a call),
+# cleaned of control characters (why: at the record's `printf`), by code point and
+# with no regex, and joined by \037, which no cleaned field holds and `read` does
+# not fold as it folds tabs. Whether a type is an auditor's (`k`) and a message is
+# to `main` read the raw text first: stripped, `x:audi<TAB>tor` would pass for one.
+IFS=$'\037' read -r dir tool hook session id to_main atype atype_kind use_id agent kind has_name aid <<<"$(jq -r '
+  def s: if . == null or . == false then "" elif type == "string" then . else tojson end;
+  def c: s | explode | map(select(. > 31 and . != 127)) | implode;
+  def k: s | if . == "auditor" or endswith(":auditor") then "auditor" else "other" end;
+  def ti(f): .tool_input | objects | f;
+  [(.cwd | c), (.tool_name | c), (.hook_event_name | c), (.session_id // "nosession" | c), (.agent_id | c),
+   (if (ti(.to) // null) == "main" then "yes" else "no" end), (.agent_type | c), (.agent_type | k),
+   (.tool_use_id // "-" | c), (ti(.subagent_type // .agentType // .skill) // "-" | c),
+   (ti(.subagent_type // .agentType // .skill) // "-" | k), (if (ti(.name) // null | c) == "" then "no" else "yes" end),
+   ((.tool_response | objects | .agentId) // null | c)] | join("\u001f")' <<<"$input" 2>/dev/null || true)"
+
 # The tree the call runs in, from the harness; the launch directory when the
 # payload has none.
-dir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
 [ -n "$dir" ] && [ -d "$dir" ] || dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+# The setting and the log's place, from one git and one jq: asked one at a time
+# they took three git and three jq.
+orrery_at "$dir"
 [ "$(orrery_config callLog true "$dir")" != false ] || exit 0
 log="$(orrery_local_file calls.tsv "$old" "$dir")" || exit 0
-
-tool="$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null || true)"
-hook="$(jq -r '.hook_event_name // empty' <<<"$input" 2>/dev/null || true)"
-session="$(jq -r '.session_id // "nosession"' <<<"$input" 2>/dev/null || true)"
 
 # ## An auditor's verdict, and nothing else it said
 #
@@ -210,10 +227,24 @@ audited() { # $1 = the report; prints the id or -
        f && NF { print id($0); exit }' <<<"$1" 2>/dev/null)" || id=""
   printf '%s\n' "${id:--}"
 }
-# The whole sha-256 of $1; nothing where no hashing tool runs.
+# The whole sha-256 of $1; nothing where no hashing tool runs. `sha256sum`
+# first: `shasum` is a Perl script, 14 ms a start where the other takes 3, and
+# it is asked only where the first is missing or printed nothing.
 sha() {
-  if command -v shasum >/dev/null 2>&1; then printf '%s' "$1" | shasum -a 256 2>/dev/null | cut -d' ' -f1 || true
-  elif command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum 2>/dev/null | cut -d' ' -f1 || true; fi
+  local h=""
+  ! command -v sha256sum >/dev/null 2>&1 || h="$(printf '%s' "$1" | sha256sum 2>/dev/null)" || h=""
+  [ -n "$h" ] || ! command -v shasum >/dev/null 2>&1 || h="$(printf '%s' "$1" | shasum -a 256 2>/dev/null)" || h=""
+  printf '%s\n' "${h%% *}"
+}
+# The time in UTC, by the shell where it has a clock that keeps to TZ (bash 4.3;
+# 4.2 before its fifth patch printed local time) and by `date` where it has
+# none. A `date` that fails leaves the field empty and the row written.
+now() {
+  if [ "${BASH_VERSINFO[0]:-0}" -gt 4 ] || { [ "${BASH_VERSINFO[0]:-0}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 3 ]; }; then
+    TZ=UTC0 printf -v ts '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+  else
+    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || ts=""
+  fi
 }
 reg="${log%/*}/agents.tsv"
 # Which agent is an auditor. A named spawn runs as a teammate whose hook payloads
@@ -228,17 +259,15 @@ reg="${log%/*}/agents.tsv"
 # first 16 characters: its name is in neither. An id the type test passes can
 # hold no name but an auditor-shaped one, so it is kept as it always was.
 if [ "$hook" = SubagentStop ] || { [ "$hook" = PostToolUse ] && { [ "$tool" = SubagentHandback ] || [ "$tool" = SendMessage ]; }; }; then
-  id="$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null || true)"
   if [ "$tool" = SendMessage ]; then
-    [ -n "$id" ] && [ "$(jq -r '.tool_input.to // empty' <<<"$input" 2>/dev/null || true)" = main ] || exit 0
+    [ -n "$id" ] && [ "$to_main" = yes ] || exit 0
   fi
   h="" class=""; [ -z "$id" ] || h="$(sha "$id")"
   [ -z "$h" ] || class="$(awk -F'\t' -v h="$h" '$3 == h { c = $4 } END { print c }' "$reg" 2>/dev/null || true)"
   case "$class" in
     auditor) agent=auditor id="${h:0:16}" ;;
     other) exit 0 ;;
-    *) agent="$(jq -r '.agent_type // empty' <<<"$input" 2>/dev/null || true)"
-       case "$agent" in auditor|*:auditor) ;; *) exit 0 ;; esac ;;
+    *) agent="$atype"; [ "$atype_kind" = auditor ] || exit 0 ;;
   esac
   report="$(jq -r '.last_assistant_message // .tool_input.message // empty' <<<"$input" 2>/dev/null || true)"
   event="$(verdict "$report")"
@@ -262,15 +291,15 @@ case "$hook" in
   PreToolUse|"") event=call ;;
   *)           exit 0 ;;
 esac
-# Harness-supplied, unlike the two fields below it, but cleaned with them all the
-# same — the one-line-per-event property is worth more than the assumption.
-use_id="$(jq -r '.tool_use_id // "-"' <<<"$input" 2>/dev/null || true)"
+# `use_id`: harness-supplied, unlike the two fields below it, but cleaned with
+# them all the same — the one-line-per-event property is worth more than the
+# assumption.
 
-# Whichever of the two is present. Neither is a personal identifier, and both are
+# `agent`: whichever of the two is present. Neither is a personal identifier, and both are
 # **caller-supplied free text** — `subagent_type` is whatever string the model
 # passes on a spawn, not a value from a fixed list. The comment here claimed the
 # opposite for as long as it existed, and that claim is why nothing sanitized the
-# field; see the `clean` call below.
+# field; see the record's `printf` below.
 # `.skill` shares this column with the two agent-type keys because they answer
 # the same question — which *kind* of thing this call was, for the tools that
 # have a kind. The tool name in field three says which reading applies, so a
@@ -278,13 +307,9 @@ use_id="$(jq -r '.tool_use_id // "-"' <<<"$input" 2>/dev/null || true)"
 # field instead would have changed the record format for every reader of a log
 # already holding thousands of lines, to carry a value that is never present at
 # the same time as its neighbour.
-agent="$(jq -r '.tool_input.subagent_type // .tool_input.agentType // .tool_input.skill // "-"' <<<"$input" 2>/dev/null || true)"
-# The class a named spawn registers under, read before `clean` below: stripped,
-# `x:audi<TAB>tor` would register an auditor the type test refuses.
-case "$agent" in auditor|*:auditor) class=auditor ;; *) class=other ;; esac
-# Whether a name was given, never the name itself.
-named=no
-[ -z "$(jq -r '.tool_input.name // empty' <<<"$input" 2>/dev/null || true)" ] || named=yes
+# The class a named spawn registers under is `kind`, read from the raw type; and
+# whether a name was given, never the name itself.
+class="$kind" named="$has_name"
 fi
 
 # `|| true` on both hashing lines in `sha`, because the claim above is that every
@@ -292,7 +317,7 @@ fi
 # hashing tool that fails takes the hook down with it. Nothing blocks either way
 # — the harness treats a non-zero hook as a non-blocking error — but a recorder
 # that exits non-zero is a recorder that shows up in logs as broken.
-fp="$(sha "$session" | cut -c1-8)"
+fp="$(sha "$session")"; fp="${fp:0:8}"
 [ -n "${fp:-}" ] || fp=nohash
 
 # One call must be one line, and two of these fields are supplied by the caller
@@ -306,15 +331,12 @@ fp="$(sha "$session" | cut -c1-8)"
 #
 # Tabs matter for the same reason, one field over instead of one line down, and
 # control characters because the text form of `tools/report.sh` prints tool names
-# straight to a terminal.
-clean() { LC_ALL=C tr -d '\000-\037\177' <<<"$1"; }
-tool="$(clean "$tool")"
-agent="$(clean "$agent")"
-fp="$(clean "$fp")"
-use_id="$(clean "$use_id")"
+# straight to a terminal. The jq at the top drops them from every field it reads;
+# `fp` is hex, and the rest are this file's own words.
 
+ts=""; now
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$fp" "$tool" "${agent:--}" "$named" \
+  "$ts" "$fp" "$tool" "${agent:--}" "$named" \
   "$event" "${use_id:--}" >> "$log" 2>/dev/null || exit 0
 
 # Trimming is checked by size rather than by counting lines: this runs on every
@@ -349,9 +371,8 @@ trim "$log"
 # A named spawn that ran: its id's hash and its class, which the verdict reader
 # above looks up. Never on `call`, whose spawn may not run; no id, no row.
 if [ "$event" = ran ] && [ "$tool" = Agent ] && [ "$named" = yes ]; then
-  aid="$(jq -r '(.tool_response | objects | .agentId) // empty' <<<"$input" 2>/dev/null || true)"
   h=""; [ -z "$aid" ] || h="$(sha "$aid")"
-  [ -z "$h" ] || printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$fp" "$h" "$class" >> "$reg" 2>/dev/null || exit 0
+  [ -z "$h" ] || printf '%s\t%s\t%s\t%s\n' "$ts" "$fp" "$h" "$class" >> "$reg" 2>/dev/null || exit 0
   trim "$reg"
 fi
 

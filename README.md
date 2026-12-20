@@ -8,7 +8,7 @@ Consensus planning · fan-out execution · mess fixed where it is found ·
 rules earned from real incidents · guards you switch on with one line
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.0-informational.svg)](CHANGELOG.md)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-8A63D2.svg)](https://claude.com/claude-code)
 [![Gates](https://github.com/nyxene/orrery/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nyxene/orrery/actions/workflows/ci.yml?query=branch%3Amain)
 
@@ -94,7 +94,7 @@ charges, not staking a claim on the work.
   consensus-planning loop, and the independent audit that runs before anything
   is committed. Drafting a plan is not one of them — `plan` writes in the
   session that invoked it, and spends agents only on reading what it wrote.
-- **Ten hooks** — three guards (a Bash guard with a mutation-tested case
+- **Eleven hooks** — three guards (a Bash guard with a mutation-tested case
   corpus, an agent guard, and a process gate that in strict mode refuses to open a pull
   request — or, with no tracker, a branch's first push — before the work's
   record is written and the latest audit passed), two
@@ -106,7 +106,9 @@ charges, not staking a claim on the work.
   unless your project declares that it commits them, and a progress keeper
   that has every subagent write down what it has finished as it goes, so one
   that dies — no connection, no battery, no tokens — is resumed and not
-  restarted.
+  restarted, and a snapshot taker that copies your working tree to a store on
+  your machine before a command that looks like a delete runs, so what one
+  command removed can be put back (see *Recovering what a command deleted*).
 - **A deny-list** — 131 deny rules covering system paths, secret files and
   destructive git, additive to your existing settings and safe on any repo.
 
@@ -179,10 +181,101 @@ They load by scope: a rule tagged `git` arrives when a session touches git, and
 stays out of the way otherwise. Your own incidents land in your repository's
 `.claude/rules/` via `learn` and load with exactly the same weight as these.
 
+## Recovering what a command deleted
+
+Before a Bash command that looks like a delete runs, a hook copies your working
+tree. It refuses nothing, asks nothing and prints nothing when it works.
+
+**When it fires.** The command contains one of `rm`, `rmdir`, `unlink`, `shred`,
+`trash`, `mv`, `clean`, `prune`, `purge`, `-delete` or `--delete` as a word, or
+`git` together with `reset`, `checkout`, `restore`, `switch` or `stash`. Any
+other command starts nothing and pays nothing. When in doubt it fires: a
+snapshot taken for a harmless `mv` costs a fraction of a second.
+
+**What is copied, and where.** The working tree of the git repository the command
+runs in: tracked files as they are on disk, and untracked files that nothing
+ignores. The copy goes to one store for the machine, `~/.claude/orrery/snapshots.git`
+(directory mode 700; set `ORRERY_SNAPSHOT_DIR` to use another parent directory).
+It lives outside the project, so it survives the project's directory, and its
+`.git`, being removed. Untracked files are copied too, so whatever sits in your
+tree unignored ends up under `~/.claude/orrery`. Names that look like secrets
+are left out: `.env`, `.env.*`, `.envrc`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
+`*.jks`, `*.keystore`, `.netrc`, `.npmrc`, `.git-credentials`, `credentials.json`,
+`id_rsa`, `id_ecdsa`, `id_ed25519`. The newest 50 snapshots of each tree are
+kept; a tree whose directory is gone and whose newest snapshot is over 30 days
+old is dropped. A tree identical to its newest snapshot adds nothing.
+
+**It never holds up your command for long.** The first snapshot of a large tree
+takes seconds; later ones about a quarter of a second on a tree of two thousand
+files. The hook gives up after 10
+seconds. If a snapshot was cut off or failed, it says so once in a session. After
+three cut-offs in a row it stops trying for that tree until the next session. The
+usual cause is a large untracked file that nothing ignores: ignore it.
+
+**What is not covered.** These are limits, not bugs to be closed:
+
+- A delete whose verb the command text hides: `$(echo rm)`, a script or program
+  that deletes, `python -c`.
+- Files your `.gitignore` or a global ignore file excludes, including
+  `node_modules/` and build output.
+- Commits that were never pushed and stashes, when `.git` goes with the tree.
+- Other worktrees (`git worktree remove`) and nested repositories.
+- A directory that is not a git repository.
+- A command run outside the sandbox that also removes `~/.claude/orrery`.
+- A tree with an untracked file too large to copy in 10 seconds.
+- File modes other than the executable bit; git keeps nothing else.
+- A repository that encrypts through a git filter: its files are copied as they
+  are on disk, in clear.
+- Overwrites that are not deletes: `>` redirection, `cp` over a file, `sed -i`.
+
+**See what exists.** `hooks/snapshot.sh` is in the plugin; run it by its full path.
+
+```bash
+hooks/snapshot.sh list
+```
+
+Run inside a project, it shows that tree's snapshots, newest first: id, age,
+number of files, and how many of them differ from the tree now. Run in a
+directory that is not a tree with snapshots, it shows every tree in the store by
+the path it had. That is how you find a tree whose directory is gone.
+
+**Put back a deleted file.** Restore writes the files that are missing and
+touches nothing that exists:
+
+```bash
+hooks/snapshot.sh restore <id> -- src/notes.md
+```
+
+Without `-- <path>` it restores every missing file. Add `--to <dir>` to write
+somewhere else, for example `--to /tmp/recovered`. Restore prints how many files
+it wrote, how many it skipped because they exist, and how many it skipped
+because something of another kind now stands there (a directory where the
+snapshot had a file), and names those.
+
+**Get back a file that `git checkout` overwrote.** `git reset`, `checkout` and
+`restore` leave the files in place with older contents, so nothing is missing.
+Name the file and say you want it replaced:
+
+```bash
+hooks/snapshot.sh restore <id> --overwrite -- src/app.js
+```
+
+`--overwrite` first takes a snapshot of the tree as it is now, so the version it
+replaces can itself be restored. If that snapshot cannot be written it writes
+nothing and tells you to run the command in a terminal. It replaces a file only
+with a file, never removes a directory, never writes through a symbolic link and
+never deletes anything. The Bash tool of a sandboxed session cannot write under
+`~/.claude`: a plain restore works there, `--overwrite` needs a terminal.
+
+**Switch it off.** `"snapshots": false` in `.orrery/config.json`. The default is
+on. Because untracked files are copied outside the project, this is the line to
+set where that is not acceptable.
+
 ## Privacy
 
 Everything runs locally. Nothing about you or your code is transmitted, and
-nothing is written outside your repository on its own. **No hook makes a network
+nothing is written outside your repository on its own — except the snapshot
+store described above, `~/.claude/orrery`, which is on your disk. **No hook makes a network
 call** — the things that run automatically, before every tool call, never leave
 your machine.
 
@@ -248,7 +341,7 @@ gh release verify v0.30.4 -R nyxene/orrery
 
 <div align="center">
 
-Version 1.0.0 · Canon, fourteen skills, three agents, 23 rules, ten hooks
+Version 1.1.0 · Canon, fourteen skills, three agents, 23 rules, eleven hooks
 
 [MIT](LICENSE) © Evgeniy Kovrov
 

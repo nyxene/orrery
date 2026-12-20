@@ -11,19 +11,13 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
 unset ORRERY_GUARDS ORRERY_WAIVE CLAUDE_PROJECT_DIR
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/guards-mode-test.XXXXXX")" || exit 1
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
-
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
+tmp="$KIT_TMP"
 
 # A repository with the given settings file content, or none.
-repo() { mkdir -p "$tmp/$1/.orrery" && git -C "$tmp/$1" init -q -b main
-  git -C "$tmp/$1" config user.email t@example.invalid; git -C "$tmp/$1" config user.name t
+repo() { kit_repo "$tmp/$1" && mkdir -p "$tmp/$1/.orrery"
   if [ -n "${2:-}" ]; then printf '%s\n' "$2" > "$tmp/$1/.orrery/config.json"; fi; printf '%s' "$tmp/$1"; }
 
 # One call each guard refuses when strict. The delete names an absolute path: the
@@ -51,7 +45,7 @@ for g in bash agent process; do
   out="$(answer "$g" "$odd")"
   if [ -z "$out" ]; then ok "$g guard: a value that is not strict is not strict"; else bad "$g guard: odd value" "$out"; fi
   out="$(answer "$g" "$broken")"
-  if [ -z "$out" ]; then ok "$g guard: a settings file that cannot be read is not strict"; else bad "$g guard: broken file" "$out"; fi
+  if [ -z "$out" ]; then ok "$g guard: a settings file that does not parse is not strict"; else bad "$g guard: broken file" "$out"; fi
   out="$(payload "$g" "$plain" | ORRERY_GUARDS=strict "$here/$g-guard.sh" 2>&1)"
   if refuses "$out"; then ok "$g guard: ORRERY_GUARDS=strict refuses with no setting"; else bad "$g guard: env strict" "passed: $out"; fi
   out="$(payload "$g" "$strict" | ORRERY_GUARDS=off "$here/$g-guard.sh" 2>&1)"
@@ -112,6 +106,25 @@ if refuses "$out"; then ok "bash guard: strict declared outside a repository sti
 out="$(answer bash "$tmp/bare-plain")"
 if [ -z "$out" ]; then ok "bash guard: no setting outside a repository passes"; else bad "plain outside a repository" "$out"; fi
 
+# A git older than 2.31 does not know --path-format and prints the option back,
+# then relative paths. The settings are still found, by the plain toplevel.
+oldgit="$tmp/oldgit-bin"; mkdir -p "$oldgit"
+realgit="$(command -v git)"
+cat > "$oldgit/git" <<EOF
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = --path-format=absolute ] && { pf=1; break; }; done
+[ -n "\${pf:-}" ] || exec "$realgit" "\$@"
+echo --path-format=absolute
+n=\$#; i=0
+while [ \$i -lt \$n ]; do a=\$1; shift; i=\$((i + 1)); [ "\$a" = --path-format=absolute ] || set -- "\$@" "\$a"; done
+exec "$realgit" "\$@"
+EOF
+chmod +x "$oldgit/git"
+out="$(payload bash "$strict" | PATH="$oldgit:$PATH" "$here/bash-guard.sh" 2>&1)"
+if refuses "$out"; then ok "bash guard: strict is read through a git that does not know --path-format"; else bad "strict, old git" "passed: $out"; fi
+out="$(payload bash "$plain" | PATH="$oldgit:$PATH" "$here/bash-guard.sh" 2>&1)"
+if [ -z "$out" ]; then ok "bash guard: no setting through that git passes in silence"; else bad "plain, old git" "$out"; fi
+
 # With no jq the committed file is read by grep: a strict project fails closed, a plain one stays quiet.
 nojq="$tmp/nojq-bin"; mkdir -p "$nojq"
 for t in bash sh cat grep sed git dirname basename pwd printf env tr head cut awk uname; do
@@ -130,6 +143,40 @@ if grep -q 'requires jq' <<<"$out"; then ok "bash guard: no jq and no project na
 ls="$(repo local-strict)"; local_cfg "$ls" '{"guards": "strict"}'
 out="$(payload bash "$ls" | CLAUDE_PROJECT_DIR="$ls" PATH="$nojq" "$here/bash-guard.sh" 2>&1)"
 if grep -q 'requires jq' <<<"$out"; then ok "bash guard: strict in this machine's file and no jq refuses"; else bad "local strict, no jq" "passed: $out"; fi
+
+# A committed settings file whose mode cannot be read is strict, by the owner's
+# ruling: the project may have asked for it. No grep where there
+# is no jq, or no permission to read the file.
+nogrep="$tmp/nogrep-bin"; mkdir -p "$nogrep"
+for t in "$nojq"/*; do [ "${t##*/}" = grep ] || ln -sf "$(readlink "$t")" "$nogrep/${t##*/}"; done
+qf="$(repo quiet-file '{"guards": "quiet"}')"
+out="$(payload bash "$qf" | (cd "$host" && CLAUDE_PROJECT_DIR="$qf" PATH="$nojq" "$here/bash-guard.sh" 2>&1))"
+if [ -z "$out" ]; then ok "bash guard: a quiet file read by grep, no jq, passes in silence"; else bad "quiet file, no jq" "$out"; fi
+out="$(payload bash "$qf" | (cd "$host" && CLAUDE_PROJECT_DIR="$qf" PATH="$nogrep" "$here/bash-guard.sh" 2>&1))"
+if grep -q 'requires jq' <<<"$out"; then ok "bash guard: a settings file with no jq and no grep to read it is strict"; else bad "quiet file, no jq, no grep" "passed: $out"; fi
+locked="$(repo locked '{"guards": "quiet"}')"; chmod 000 "$locked/.orrery/config.json"
+if [ -r "$locked/.orrery/config.json" ]; then ok "skipped: this user reads a file with no permission (root)"
+else
+  for g in bash agent process; do
+    out="$(answer "$g" "$locked")"
+    if refuses "$out"; then ok "$g guard: a settings file nobody may read is strict"; else bad "$g guard: unreadable file" "passed: $out"; fi
+  done
+fi
+chmod 644 "$locked/.orrery/config.json"
+# This machine's file the same, and a settings directory nobody may search,
+# which would otherwise read as no settings at all.
+ll="$(repo locked-local)"; local_cfg "$ll" '{"guards": "quiet"}'; chmod 000 "$ll/.orrery/local/config.json"
+ld="$(repo locked-dir '{"guards": "quiet"}')"; chmod 000 "$ld/.orrery"
+if [ -r "$ll/.orrery/local/config.json" ] || [ -x "$ld/.orrery" ]; then ok "skipped: this user reads a file and a directory with no permission (root)"
+else
+  for g in bash agent process; do
+    out="$(answer "$g" "$ll")"
+    if refuses "$out"; then ok "$g guard: this machine's settings file nobody may read is strict"; else bad "$g guard: unreadable local file" "passed: $out"; fi
+    out="$(answer "$g" "$ld")"
+    if refuses "$out"; then ok "$g guard: a settings directory nobody may search is strict"; else bad "$g guard: unsearchable .orrery" "passed: $out"; fi
+  done
+fi
+chmod 644 "$ll/.orrery/local/config.json"; chmod 755 "$ld/.orrery"
 
 # The hooks that only speak. Quiet: nothing. Strict, by the file: what they said before.
 out="$(jq -n --arg d "$plain" '{session_id: "q1", cwd: $d}' | "$here/handoff-prompt.sh" 2>&1)"; rc=$?
@@ -158,5 +205,4 @@ if grep -q 'outside review' <<<"$out"; then ok "session start: strict announces 
 out="$(start "$odd")"
 if grep -q 'neither' <<<"$out"; then ok "session start: a guards value that is neither word is said"; else bad "loader odd value" "silent"; fi
 
-printf '\n%s cases, %s failing\n' "$((pass + fail))" "$fail"
-[ "$fail" -eq 0 ]
+kit_done

@@ -108,6 +108,14 @@ deny	cat .env .env.example
 deny	bash -c "cat .env"
 deny	eval "cat ~/.netrc"
 deny	python3 -c "print(open('.env').read())"
+# An example file is no secret inside code either, and it hides no other name.
+allow	python3 -c "print(open('.env.example').read())"
+deny	python3 -c "open('.env.example'); open('.env')"
+# Past 64 named words the list goes to grep; each class is still found there.
+deny	cat .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example /etc/hosts
+deny	cat .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example ~/.ssh/config
+deny	cat .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env
+allow	cat .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example .env.example
 # One per class, each caught by its inline check alone: inside one quoted word
 # no path is a whole word, and neither names a file the secrets check knows.
 # The mutation pass found both inline checks held by nothing.
@@ -341,10 +349,18 @@ deny	rm -rf {SCRATCH}/not-created-yet/../../../../Users/someone/dev
 
 # Physical resolution, pinned where nothing else reaches: the parent exists, so
 # `cd` succeeds and the answer comes from the filesystem rather than from the
-# text. The traversal case above lands on /Users and a different section catches
-# it either way, so it pins nothing here. This one lands in /private/tmp, which
-# only the scratchpad test refuses.
-deny	rm -rf {SCRATCH}/../x	# mutant L388
+# text. This one climbs out of temp space from inside it; unresolved, its text
+# still starts inside, so blanking the resolution turns it red.
+deny	rm -rf {SCRATCH}/../../x
+# And the other way: on macOS /tmp is a link to /private/tmp, so this lands in
+# temp space only when the link is followed, and its text names /tmp, not
+# /private/tmp. A folder that does not exist yet is resolved through the
+# nearest one that does, which maps /tmp the same way.
+allow	rm -rf {SCRATCH}/../../../tmp/orrery-case-x
+allow	rm -rf /tmp/orrery-case-new/deeper/x
+# Past 64 words a delete names the list goes to grep; a path outside still refuses.
+allow	rm {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a
+deny	rm {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a {SCRATCH}/a /usr/x
 
 # bypasses found adversarially in audit round 3: 3b was still an allowlist of
 # destructive verbs, the design the deny-by-default rewrite ruled out for 1b.
@@ -446,18 +462,52 @@ deny	python3 -c "import shutil; shutil.rmtree('/Users/someone/dev')"
 deny	python3 -c "import os; os.remove('/Users/someone/dev/x')"
 deny	node -e "require('fs').rmSync('/Users/someone/dev',{recursive:true})"
 # A delete word inside inline code is matched in its strings too, on purpose.
-# A Python heredoc writing a sentence with "remove" in it was refused as
-# deleting `json,`, and the session it refused walked around it. Emptying the
-# literals first was tried, and three audit rounds each beat it with a wrong
-# quote pairing that emptied a real call. So these stay refused, and the denial
-# now names the Edit and Write tools as the way to write such text.
-deny	python3 - <<'PY'\nreason += " a later tidy-up would remove it."\nopen("tools/size-budget.json", "w").write(reason)\nPY
-deny	python3 -c "print('rm -rf is dangerous')"
+# Emptying the literals first was tried, and three audit rounds each beat it
+# with a wrong quote pairing that emptied a real call. So these stay refused,
+# and the denial names the Edit and Write tools as the way to write such text.
 deny	bash -c 'echo "rm is fine"'
 deny	python3 - <<'PY'\nimport os\nos.remove("/Users/someone/dev/x")\nPY
 deny	bash -c 'rm -rf "/Users/someone/dev"'
 deny	python3 -c "import os; getattr(os, 'remove')('/Users/someone/dev/x')"
 deny	bash -c 'x="rm"; $x -rf /Users/someone/dev/x'
+# Python is read by which of its words can delete. A Python edit whose text
+# said "remove", or held a shell line with `rm`, was refused as a deletion and
+# walked around; it is the commonest false refusal of this section.
+# `remove` counts where the code names `os` or `posix`; `unlink`, `rmdir` and
+# `rmtree` always. With case, as Python names are. Code that can start a
+# program, calls a function named like a runner, or names `rm` or `shred` at
+# all is read by the old rule, so a string quoting a shell delete is refused.
+allow	python3 - <<'PY'\nreason += " a later tidy-up would remove it."\nopen("tools/size-budget.json", "w").write(reason)\nPY
+# Not from a plain heredoc opener, so the gate leaves Python to the old rule.
+deny	python3 -c "print('rm -rf is dangerous')"
+allow	python3 - <<'PY'\nitems = ['a', 'b']\nitems.remove('a')\nprint(items)\nPY
+deny	python3 - <<'PY'\ns = open('g.sh').read().replace("trap 'rm -rf \"$d\"' EXIT\n", '')\nopen('g.sh', 'w').write(s)\nPY
+deny	python3 - <<'PY'\nimport invoke\ninvoke.run("rm /Users/someone/dev/zz")\nPY
+deny	python3 - <<'PY'\nimport invoke\ninvoke.run("srm /Users/someone/dev/zz")\nPY
+deny	python3 - <<'PY'\nimport invoke as i\ni.sudo("shred /Users/someone/dev/zz")\nPY
+deny	python3 - <<'PY'\nimport importlib\nimportlib.import_module("o" + "s").remove("/Users/someone/dev/zz")\nPY
+allow	python3 - <<'PY'\ns = open('a.ts').read().replace('getAttr(el).remove()', '')\nopen('a.ts', 'w').write(s)  # System Settings\nPY
+deny	python3 - <<'PY'\nfrom os import remove\nremove('/Users/someone/dev/x')\nPY
+deny	python3 - <<'PY'\nimport os as o\no.remove('/Users/someone/dev/x')\nPY
+deny	python3 -c "import posix; posix.remove('/Users/someone/dev/x')"
+deny	python3 -c "import pathlib; pathlib.Path('/Users/someone/dev/x').unlink()"
+deny	python3 -c "import os; os.rmdir('/Users/someone/dev')"
+deny	python3 -c "import os; os.system('rm -rf /Users/someone/dev')"
+deny	python3 -c "import subprocess; subprocess.run(['rm', '-rf', '/Users/someone/dev'])"
+deny	python3 -c "from subprocess import Popen; Popen(['rm', '-rf', '/Users/someone/dev'])"
+deny	python3 -c "__import__('o' + 's').remove('/Users/someone/dev/x')"
+deny	python3 -c "exec('import o' + 's'); eval('rm')"
+deny	python3 -c "import sh; sh.rm('-rf', '/Users/someone/dev')"
+deny	python3 -c "import pty; pty.spawn(['rm', '-rf', '/Users/someone/dev'])"
+deny	python3 -c "import os; os.execvp('rm', ['rm', '-rf', '/Users/someone/dev'])"
+deny	python3 -c "import os; os.posix_spawnp('rm', ['rm', '-rf', '/Users/someone/dev'], {})"
+deny	python3 -c "import os; os.popen('rm -rf /Users/someone/dev')"
+deny	python3 -c "import importlib; importlib.import_module('shu' + 'til').rmtree('/Users/someone/dev')"
+deny	python3 -c "import ctypes; ctypes.CDLL(None).system(b'rm -rf /Users/someone/dev')"
+deny	python3 -c "import sys; sys.modules['o' + 's'].system('rm -rf /Users/someone/dev')"
+# Node and the rest keep the loose match: `.remove()` there is also fs-extra.
+deny	node -e "require('fs-extra').remove('/Users/someone/dev')"
+deny	ruby -e 'require "fileutils"; FileUtils.rm_rf("/Users/someone/dev")'
 # Every pairing the audits used to beat the emptying, pinned so it cannot
 # return: comments with an apostrophe, one or two; a quote inside the other
 # kind of literal; JS template, regex and block-comment literals; osascript,
@@ -569,15 +619,300 @@ allow	cat <<'EOF' > {SCRATCH}/notes.md\nsee /usr/lib and /System\nEOF
 allow	cat <<EOF\nhello\nEOF
 deny	bash <<'EOF'\nrm -rf /Users/someone/dev\nEOF
 deny	python3 - <<PY\nimport shutil\nshutil.rmtree("/Users/someone/dev")\nPY
+# A heredoc body starts at the end of its delimiter's line, as bash reads it.
+# Entered at the delimiter, it swallowed the rest of that line, so a pipe into
+# a shell, or a delete after `;`, was judged as `cat` alone and passed.
+deny	cat <<'EOF' | sh\nrm -rf /Users/someone/dev\nEOF
+deny	cat <<'EOF' | bash -s\nrm -rf /Users/someone/dev\nEOF
+deny	cat <<'EOF'; rm -rf /Users/someone/dev\nhello\nEOF
+deny	cat <<'EOF' && rm -rf /Users/someone/dev\nhello\nEOF
+deny	sh <<EOF\nrm -rf /Users/someone/dev\nEOF
+deny	zsh -s <<'EOF'\nrm -rf /Users/someone/dev\nEOF
+deny	cat <<A <<'B' | sh\nhello\nA\nrm -rf /Users/someone/dev\nB
+# The body stays with the command that opened it when the line is cut after
+# its `<<`, and a redirect may come first: both still run the code.
+deny	python3 - <<'PY' > out.txt\nimport shutil\nshutil.rmtree("/Users/someone/dev")\nPY
+deny	<<'PY' python3\nimport shutil\nshutil.rmtree("/Users/someone/dev")\nPY
+# A substitution builds the code `eval` or `-c` runs, so the command is read.
+deny	eval "$(cat <<'EOF'\nrm -rf /Users/someone/dev\nEOF\n)"
+deny	bash -c "$(cat <<'EOF'\nrm -rf /Users/someone/dev\nEOF\n)"
+# A backtick inside single quotes is text to the command line, so it does not
+# turn the whole command into the code `bash -c` runs.
+allow	bash -c 'echo `date`'; echo "rm is text"
+# A script written by `cat > f <<EOF` is data: its shebang is not the verb of
+# its body. Running it later is a script run, trusted as any file is.
+allow	cat > {SCRATCH}/run.sh <<'EOF'\n#!/usr/bin/env bash\nrm -rf "$HOME/dev"\nEOF
+allow	mkdir -p "$TMPDIR/w" && cat > "$TMPDIR/w/run.sh" <<'EOF'\n#!/usr/bin/env bash\nd="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT\nEOF\nchmod +x "$TMPDIR/w/run.sh"
 
-# The scratchpad boundary needs its separator. A bare prefix test accepted every
-# sibling whose name merely began with the same string — one character outside
-# the boundary and allowed, which is the exact class this section refuses. Found
-# by probing rather than by a case, which is why these exist now.
-deny	rm -rf {SCRATCH}-evil/x
-deny	rm -rf {SCRATCH}.bak
-deny	rm -rf {SCRATCH}/a/../../tmp/elsewhere/x
-deny	rm -rf {SCRATCH}/../somewhere-else/x
+# Temp space is the boundary: the session scratchpad, /tmp, the per-user temp
+# folder $TMPDIR names, and a folder mktemp made in this command. Refusing all
+# but the scratchpad refused, again and again, deletes nothing would
+# miss after a reboot. A root needs its separator, and a name below it with a
+# letter or a digit in it: the roots themselves, their siblings and `/tmp/*`
+# stay refused.
+allow	rm -rf {SCRATCH}-evil/x
+allow	rm -rf {SCRATCH}.bak
+allow	rm -rf /tmp/orrery-case-x
+# A glob is not a plain word: the gate leaves the delete to the old rule.
+deny	rm -f /tmp/orrery-case.* /tmp/orrery-case.*.log
+deny	rm -rf /tmp
+deny	rm -rf /tmp/
+deny	rm -rf /tmp/*
+deny	rm -rf /tmp/..
+deny	rm -rf /tmpx/y
+deny	rm -rf /private/tmpx/y
+deny	rm -rf /tmp/../Users/someone/dev
+deny	rm -rf /tmp/a/../../Users/someone/dev
+deny	rm -rf {SCRATCH}/a/../../../Users/someone/dev
+# A glob goes through whatever it matches, a link to a home folder included:
+# allowed only in the last name, and never before a slash.
+deny	rm -rf /tmp/orrery-*/x
+deny	rm -rf /tmp/orrery-*/
+# A link the same command makes cannot be resolved yet, so it takes temp space
+# away; a link that exists is followed — see the probes.
+deny	ln -s /Users/someone/dev /tmp/orrery-lnk && rm -rf /tmp/orrery-lnk/
+deny	ln -s /Users/someone/dev {SCRATCH}/lnk; rm -rf {SCRATCH}/lnk/x
+# $TMPDIR is temp space where nothing in the command assigns it.
+allow	rm -rf "$TMPDIR/orrery-case" "${TMPDIR}/orrery-case.log"
+# A default inside a parameter expansion is not plain either.
+deny	rm -rf "${TMPDIR:-/tmp}/orrery-case"
+deny	rm -rf "$TMPDIR"
+deny	rm -rf "$TMPDIR/"
+deny	rm -rf "$TMPDIR/*"
+deny	rm -rf "$TMPDIR/.."
+deny	rm -rf "$TMPDIR/../x"
+deny	rm -rf "$TMPDIR/usr"
+deny	rm -rf "${TMPDIR:-/Users/someone}/dev"
+deny	rm -rf "${TMPDIR:=/Users/someone}/dev"
+deny	rm -rf "${TMPDIR}x/y"
+deny	TMPDIR=/Users/someone; rm -rf "$TMPDIR/dev"
+deny	export TMPDIR=/Users/someone; rm -rf "$TMPDIR/dev"
+deny	TMPDIR=/Users/someone rm -rf "$TMPDIR/dev"
+# An assignment before the verb is not the verb, in capitals too.
+deny	FOO=1 rm -rf /Users/someone/dev
+deny	NODE_ENV=x timeout 5 rm -rf /Users/someone/dev
+# A variable is temp space when this command assigns it once, at the start of
+# a statement and before any use, from mktemp, $TMPDIR or a literal path.
+allow	d="$(mktemp -d)"; echo hi > "$d/f"; rm -rf "$d"
+allow	d=$(mktemp -d -t orrery); rm -rf "$d/sub" "$d"
+allow	T="$(mktemp -d "${TMPDIR:-/tmp}/orrery.XXXXXX")" && rm -rf "$T"
+allow	d=`mktemp -d`; rm -rf "$d"
+allow	S="$TMPDIR/orrery"; rm -rf "$S/x"
+allow	d=/tmp/orrery-case; rm -rf "$d" "${d}/x"
+deny	d=/Users/someone/dev; rm -rf "$d"
+deny	d="$(mktemp -d)"; d=/Users/someone/dev; rm -rf "$d"
+deny	rm -rf "$d/x"; d="$(mktemp -d)"
+deny	d="$(mktemp -d)"; read -r d; rm -rf "$d"
+deny	d="$(mktemp -d)"; for d in /Users/someone/dev; do rm -rf "$d"; done
+deny	d=$(mktemp -d) rm -rf "$d/x"
+deny	echo x | d="$(mktemp -d)"; rm -rf "$d/x"
+deny	d="$(mktemp -d foo.XXXX)"; rm -rf "$d"
+deny	d="$(mktemp -d -p /Users/someone)"; rm -rf "$d"
+deny	d="$(mktemp -d /Users/someone/x.XXXX)"; rm -rf "$d"
+deny	d="$(mktemp -d)"; rm -rf "$d/.."
+deny	d="$(mktemp -d)"; rm -rf "${d%/*}"
+deny	d="$(mktemp -d)"; rm -rf "${d}x"
+deny	S="$TMPDIR/orrery"; TMPDIR=/Users/someone; rm -rf "$S/x"
+# Empty — mktemp failed, or the assignment was in a subshell — `$d/name` is
+# `/name`: refused where that name exists at the root, or is a glob.
+deny	d="$(mktemp -d)"; rm -rf "$d/usr"
+deny	d="$(mktemp -d)"; rm -rf "$d"/*
+deny	find {SCRATCH}/.. -delete
+# bash expands a word before rm sees it, so a target that braces, a variable,
+# a substitution, `~user`, an ANSI-C string, arithmetic or `<(…)` builds is not
+# its text: it gets no temp space. Only a leading variable the command proved
+# may stand. A substitution or a brace word beside the targets marks the
+# delete too, since the segmenter cuts them out.
+deny	rm -rf /private/tmp/x/{a,../../../Users/someone/dev}
+deny	rm -rf /tmp/x/{a,../../Users/someone}
+deny	rm -rf /tmp/zzqq-a {/tmp/zzqq-b,/Users/someone/dev}
+deny	{rm,-rf,/Users/someone/dev}
+allow	{echo,hi}
+deny	d="$(mktemp -d)"; rm -rf "$d"/{a,../../../Users/someone}
+deny	rm -rf "$TMPDIR"/{a,../../../../Users/someone}
+deny	UP=../../..; rm -rf /tmp/x/$UP/Users/someone/dev
+deny	rm -rf /tmp/x/${UP}/Users/someone/dev
+deny	rm -rf /tmp/x/$(printf ../../..)/Users/someone/dev
+deny	rm -rf /tmp/x/`printf ../../..`/Users/someone/dev
+deny	rm -rf /tmp/zzqq-a $(echo /Users/someone/dev)
+deny	rm -rf /tmp/x/~someone/dev
+deny	rm -rf "$TMPDIR"/~someone
+deny	rm -rf /tmp/x/$'\x2e\x2e'/$'\x2e\x2e'/Users/someone/dev
+deny	rm -rf /tmp/x/<(echo ../..)/Users/someone/dev
+allow	rm -rf ${TMPDIR}/zzqq-x
+allow	d=$(date); rm -rf /tmp/zzqq-a
+deny	find /tmp/zzqq-a -exec rm {} +
+allow	{ echo a; echo b; } > /dev/null
+# A link maker other than ln takes temp space away too.
+deny	gln -s /Users/someone/dev /tmp/zzqq-l && rmdir /tmp/zzqq-l/sub
+deny	cp -s /Users/someone/dev /tmp/zzqq-l && rmdir /tmp/zzqq-l/sub
+deny	cp -as /Users/someone/dev /tmp/zzqq-l && rmdir /tmp/zzqq-l/sub
+deny	cp --symbolic-link /Users/someone/dev /tmp/zzqq-l && rmdir /tmp/zzqq-l/sub
+deny	install -l s /Users/someone/dev /tmp/zzqq-l && rmdir /tmp/zzqq-l/sub
+deny	install --symbolic-link /Users/someone/dev /tmp/zzqq-l && rmdir /tmp/zzqq-l/sub
+deny	link /Users/someone/f /tmp/zzqq-l && rm /tmp/zzqq-l
+deny	mklink /tmp/zzqq-l /Users/someone/dev && rmdir /tmp/zzqq-l/sub
+allow	cp -a /tmp/zzqq-src /tmp/zzqq-dst && rm -rf /tmp/zzqq-src
+# An assignment before the verb is its environment, not a target.
+allow	FOO=1 rmdir /tmp/zzqq-none
+allow	A=1 B=x rm -rf /tmp/zzqq-none
+allow	FOO=1 find /tmp/zzqq-none -delete
+# A temp root or anything above it is never temp space, whatever the verb and
+# however it is spelled: `x/..` is the folder above x, which rm refuses on its
+# own but rmdir, find -delete, rsync --delete and the rest do not.
+deny	rm -rf {SCRATCH}/..
+deny	rmdir {SCRATCH}/..
+deny	find {SCRATCH}/../ -delete
+deny	rmdir /tmp/zzqq-x/..
+deny	find /tmp/zzqq-x/.. -delete
+deny	find /tmp -delete
+deny	rsync -a --delete /tmp/zzqq-e/ /tmp/
+deny	trash /private/tmp
+deny	unlink /tmp/zzqq-x/..
+deny	shred -u /tmp/zzqq-x/..
+deny	rm -rf /var/folders/zz/zzqq/T
+deny	rm -rf /var/folders/zz/zzqq/T/..
+allow	rmdir {SCRATCH}/zzqq-x
+allow	find /tmp/zzqq-x -delete
+# The gate: the lifts apply only to deletes written plainly. A brace group run
+# by zsh, a redirect or a lone brace cutting the statement, and every other
+# shape fall back to the old rule — the scratchpad alone.
+deny	{rm -rf /Users/someone/dev}
+deny	{rmdir /Users/someone/dev/zz}
+deny	true && {rmdir /Users/someone/dev/zz}
+deny	f() {rmdir /Users/someone/dev/zz}; f
+deny	if true {rmdir /Users/someone/dev/zz}
+deny	repeat 1 {rmdir /Users/someone/dev/zz}
+deny	{find /Users/someone/dev -delete}
+deny	{trash /Users/someone/dev}
+deny	rmdir /tmp/zzqq-x 2>/dev/null /Users/someone/dev
+deny	rmdir /tmp/zzqq-x >/dev/null /Users/someone/dev
+deny	rmdir /tmp/zzqq-x < /dev/null /Users/someone/dev
+deny	rmdir /tmp/zzqq-x { /Users/someone/dev
+deny	rmdir /tmp/zzqq-x } /Users/someone/dev
+deny	rmdir /tmp/zzqq-x/{ /Users/someone/dev
+deny	bash <<'EOF'\nrmdir /tmp/zzqq-x 2>/dev/null /Users/someone/dev\nEOF
+# The gate judges the segments the segmenter found, never the text by rules of
+# its own. A delete cut inside its command has words past the cut: `&>`, `>&`
+# and `<>` are redirects as much as `>` is, and a verb in quotes is cut there too.
+deny	rmdir /tmp/zzqq-x &>/dev/null /Users/someone/dev
+deny	rmdir /tmp/zzqq-x &>>/tmp/zzqq-log /Users/someone/dev
+deny	rmdir /tmp/zzqq-x&>/dev/null /Users/someone/dev
+deny	RMDIR /tmp/zzqq-x &>/dev/null /Users/someone/dev
+deny	find /tmp/zzqq-x -delete &>/dev/null /Users/someone/dev
+deny	rmdir /tmp/zzqq-x >&2 /Users/someone/dev
+deny	rmdir /tmp/zzqq-x <>/tmp/zzqq-f /Users/someone/dev
+deny	r""mdir /tmp/zzqq-x 2>/dev/null /Users/someone/dev
+# A here-string has no body, and a heredoc opener inside quotes is text.
+deny	cat <<<'EOF'\nrmdir /tmp/zzqq-x 2>/dev/null /Users/someone/dev\nEOF
+deny	echo "<<'EOF'"\nrmdir /tmp/zzqq-x 2>/dev/null /Users/someone/dev\nEOF
+# IFS decides how an unquoted variable splits into paths: a command naming it
+# gets no lift.
+deny	IFS=-; d=/tmp/zzqq-build; rm -rf $d
+deny	IFS=- read -r a; d=/tmp/zzqq-build; rm -rf $d
+deny	IFS=x python3 - <<'PY'\nprint("run rm")\nPY
+# Python is read by its words only where nothing cut the line after its `<<`.
+deny	python3 - <<'PY' > /tmp/zzqq-out\nprint("run rm")\nPY
+# A redirect before the verb: its target is a file, and the command follows it.
+deny	>/dev/null rm -rf /Users/someone/dev
+deny	2>/dev/null rm -rf /Users/someone/dev
+deny	echo x; >log rm -rf /Users/someone/dev
+deny	>"a b" rm -rf /Users/someone/dev
+allow	echo hi > /tmp/zzqq-out
+# Cut where a command ends, a delete keeps its lift.
+allow	rmdir /tmp/zzqq-x & wait
+allow	echo $(rmdir /tmp/zzqq-x)
+allow	{ rmdir /tmp/zzqq-x; }
+# Plain is a list of what may be there. A parenthesis after a word is a zsh glob
+# qualifier, which can rewrite the path; any character off the list, a byte past
+# ASCII included, leaves the delete to the old rule.
+deny	rmdir /tmp/zzqq-none(:s,/tmp/zzqq-none,/Users/someone/dev,)
+deny	rmdir /tmp/zzqq-none(:h:h)
+deny	rmdir /tmp/zzqq-none(N)
+deny	rmdir "/tmp/zzqq-none"(:h:h)
+deny	rmdir /tmp/zzqq-x/é
+# `>|` and zsh `>!` are redirects, so the word after them is a file; `noglob`
+# and `nocorrect` are zsh precommand modifiers, so the word after them is the verb.
+deny	>| /tmp/zzqq-log rmdir /Users/someone/dev
+deny	>! /tmp/zzqq-log rmdir /Users/someone/dev
+deny	>!/tmp/zzqq-log rmdir /Users/someone/dev
+deny	noglob rmdir /Users/someone/dev
+deny	nocorrect rmdir /Users/someone/dev
+allow	noglob rm -rf {SCRATCH}/zzqq-x
+# A word shaped like a duration is a target beside a delete; only the argument
+# of timeout is a duration. A descriptor glued to its redirect is no target.
+deny	find /tmp/zzqq-none . -delete
+deny	find /tmp/zzqq-none .. -delete
+deny	trash /tmp/zzqq-none .
+deny	rmdir /tmp/zzqq-none ..
+deny	find {SCRATCH}/zzqq-none . -delete
+deny	trash {SCRATCH}/zzqq-none 1.0
+deny	rmdir /tmp/zzqq-none 2024
+deny	rm -rf {SCRATCH}/zzqq-x 5
+allow	timeout 30 rmdir {SCRATCH}/zzqq-none
+allow	timeout 5s rm -rf {SCRATCH}/zzqq-x
+allow	gtimeout -k 5 30 rm -rf {SCRATCH}/zzqq-x
+allow	sleep 5 && rm -rf {SCRATCH}/zzqq-x
+allow	rm -rf {SCRATCH}/zzqq-x 2>&1
+# The targets are every word after the verb that is not a flag; a wrapper is
+# one only before the verb. Of find, the paths before its expression.
+deny	rmdir /tmp/zzqq-none env
+deny	rmdir {SCRATCH}/zzqq-none env
+deny	find /tmp/zzqq-none timeout . -delete
+deny	rmdir /tmp/zzqq-none os
+deny	trash /tmp/zzqq-none python3
+deny	rm -rf {SCRATCH}/zzqq-x do
+deny	rmdir /tmp/zzqq-none find
+deny	rm -rf {SCRATCH}/zzqq-x rm
+allow	find {SCRATCH}/zzqq-x -name zzqq-foo -delete
+allow	FOO=1 rm -rf {SCRATCH}/zzqq-x
+# A find that runs or writes something keeps the words after that action as
+# targets; a wrapper folder is a target; inline code is read as before.
+deny	find {SCRATCH}/zzqq -exec rmdir /Users/someone/dev \;
+deny	find {SCRATCH}/zzqq -exec rmdir /Users/someone/dev {} +
+deny	find {SCRATCH}/zzqq -execdir rmdir /Users/someone/dev \;
+deny	find {SCRATCH}/zzqq -ok rmdir /Users/someone/dev \;
+deny	sudo find {SCRATCH}/zzqq -exec rmdir /Users/someone/dev \;
+deny	find {SCRATCH}/zzqq -fprint /Users/someone/f -delete
+# Only a delete proved plain is read by its verb; any other by every word,
+# so `{}` and `\;` leave a find to that list, and a backslash cannot hide one.
+deny	find {SCRATCH}/zzqq -type f -exec rm {} +
+deny	find {SCRATCH}/zzqq -type f -exec rm {} \;
+deny	find {SCRATCH}/zzqq \/Users/someone/dev -delete
+deny	find {SCRATCH}/zzqq \-exec rm -rf /Users/someone/dev \;
+deny	find {SCRATCH}/zzqq \-exec rm -rf /Users/someone/dev \; -delete
+deny	env -P /Users/someone rmdir {SCRATCH}/zzqq
+allow	bash -c "rmdir {SCRATCH}/zzqq"
+deny	env -C /Users/someone rmdir dev
+deny	sudo -D /Users/someone rmdir dev
+deny	env --chdir=/Users/someone rmdir dev
+deny	env --chdir /Users/someone rmdir dev
+deny	env -C /Users/someone rmdir {SCRATCH}/zzqq
+deny	env --chdir=/Users/someone rmdir {SCRATCH}/zzqq
+# Glued to its flag, the folder is still the flag's value and still a target.
+deny	env -C/Users/someone rmdir dev
+deny	sudo -D/Users/someone rmdir dev
+deny	env -P/Users/someone rmdir dev
+deny	env -C/Users/someone rmdir {SCRATCH}/zzqq
+deny	sudo -D/Users/someone rmdir {SCRATCH}/zzqq
+allow	env -C{SCRATCH} rmdir {SCRATCH}/zzqq
+allow	env -C {SCRATCH} rmdir {SCRATCH}/zzqq
+# The old rule still allows the scratchpad, and resolves the path first.
+allow	rm -rf {SCRATCH}/zzqq-x 2>/dev/null
+deny	rm -rf {SCRATCH}/zzqq-a ../../zzqq-b 2>/dev/null
+deny	rm -rf {SCRATCH}/../zzqq-x 2>/dev/null
+# Plain words: a path in matching quotes, or one led by a variable.
+allow	rm -rf '/tmp/zzqq-x' "/tmp/zzqq-y"
+allow	rm -rf $TMPDIR/zzqq-x
+# Python is read by its own words only from a plain heredoc opener; its body
+# is data to the gate, so naming python there changes nothing.
+allow	python3 - <<'PY'\nprint("run python3 -c, then tidy up")\nPY
+deny	python3 - <<'PY'\nprint("run python3 -c with rm")\nPY
+deny	python3 - <<PY\nprint("rm")\nPY
+# A shell reads its heredoc body as statements, so the gate reads them too.
+deny	bash <<'EOF'\nrm -rf /tmp/zzqq-x/*\nEOF
+# Python read by its words still finds a delete called through pathlib.
+deny	python3 - <<'PY'\nimport pathlib\npathlib.Path('/Users/someone/dev/x').unlink()\nPY
 allow	rm -rf {SCRATCH}/x
 allow	rm -rf {SCRATCH}/nested/dir
 
@@ -711,6 +1046,10 @@ allow	grep -n reconcile hooks/permissions-check.sh
 # nothing is lost.
 deny	printf %s \\n'bash -c "hooks/permissions-check.sh --reconcile ."'
 
+# Case is folded in ASCII alone: a dotted capital I is not an i here.
+allow	permİssions-check.sh --reconcile
+allow	bash x/permİssions-check.sh --reconcile
+allow	permissions-checK.sh --reconcile
 # --- 3b. a find action, a quoted flag, and the flags the trigger missed ------
 # A find action is a delete unless it runs a listed reader, judged on the raw
 # text: whitespace, a bare reader (or one under /bin, /usr/bin), whitespace.

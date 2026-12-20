@@ -37,8 +37,25 @@ trap on_exit EXIT
 
 input="$(cat)"
 # Not strict here: pass it through, see orrery_guards_strict.
-. "$(cd "$(dirname "$0")" && pwd -P)/orrery-config.sh"
-gdir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
+here="${0%/*}"
+case "$0" in */*) [ -n "$here" ] || here=/ ;; *) here=. ;; esac
+. "$(cd "$here" && pwd -P)/orrery-config.sh"
+# One jq reads the three fields, each as `<field> // empty` printed raw (`-r`)
+# into `$(…)`. A payload that is not one JSON object whose fields are strings,
+# absent, null or false is read a field at a time where it always was, so what
+# fails there fails as it did.
+parsed=""
+if fields="$(jq -n -r '
+    def one(f): [f] | if length == 0 then "" elif length == 1 and (.[0] | type) == "string" and (.[0] | index("\u0000") | not) then .[0] else error("odd") end
+      | if endswith("\n") then explode | . as $e
+          | ((first(range(length - 1; -1; -1) | select($e[.] != 10))) // -1) as $i | $e[0:$i + 1] | implode else . end | @sh;
+    [inputs] | if length == 1 then .[0] else error("odd") end
+    | "gdir=" + one(.cwd // empty) + "\nname=" + one(.tool_input.name // empty)
+      + "\nprompt=" + one(.tool_input.prompt // empty) + "\nparsed=1"' <<<"$input" 2>/dev/null)"; then
+  eval "$fields"
+else
+  gdir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
+fi
 [ -n "$gdir" ] && [ -d "$gdir" ] || gdir="${CLAUDE_PROJECT_DIR:-.}"
 orrery_guards_strict "$gdir" || exit 0
 
@@ -50,14 +67,35 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-name="$(jq -r '.tool_input.name // empty' <<<"$input")"
+[ -n "$parsed" ] || name="$(jq -r '.tool_input.name // empty' <<<"$input")"
 [ -z "$name" ] && exit 0
 
-prompt="$(jq -r '.tool_input.prompt // empty' <<<"$input")"
+[ -n "$parsed" ] || prompt="$(jq -r '.tool_input.prompt // empty' <<<"$input")"
 # The brief must name both the tool and the one recipient that does not
 # dead-letter. "team-lead" and any other name are silently dropped.
-if grep -qi 'sendmessage' <<<"$prompt" \
-  && grep -qiE '(to:?[[:space:]]*["'"'"']?main["'"'"']?)|(back to main)|(returns? .*to main)' <<<"$prompt"; then
+#
+# grep read it, without regard to case and a line at a time. A brief in ASCII
+# folds case in ASCII alone, so the shell asks: the word, then each line naming
+# `main`, the pattern spelled in two-case brackets. A brief outside ASCII, where
+# case folding is the platform's, or past 32 such lines, goes to grep as before.
+re='([tT][oO]:?[[:space:]]*["'"'"']?[mM][aA][iI][nN]["'"'"']?)|([bB][aA][cC][kK] [tT][oO] [mM][aA][iI][nN])|([rR][eE][tT][uU][rR][nN][sS]? .*[tT][oO] [mM][aA][iI][nN])'
+sent=""
+ascii() { local LC_ALL=C; case "$1" in *[$'\200'-$'\377']*) return 1 ;; esac; }
+if [ -n "$parsed" ] && ascii "$prompt"; then
+  word=""
+  case "$prompt" in *[sS][eE][nN][dD][mM][eE][sS][sS][aA][gG][eE]*) word=1 ;; esac
+  if [ -n "$word" ]; then
+    sent=no n=0
+    IFS=$'\n'; set -f; lines=($prompt); set +f; unset IFS
+    for l in ${lines[@]+"${lines[@]}"}; do
+      case "$l" in *[mM][aA][iI][nN]*) ;; *) continue ;; esac
+      n=$((n + 1)); [ "$n" -le 32 ] || { sent=grep; break; }
+      if [[ $l =~ $re ]]; then sent=yes; break; fi
+    done
+  fi
+else sent=grep; fi
+if [ "$sent" = yes ] || { [ "$sent" = grep ] && grep -qi 'sendmessage' <<<"$prompt" \
+  && grep -qiE '(to:?[[:space:]]*["'"'"']?main["'"'"']?)|(back to main)|(returns? .*to main)' <<<"$prompt"; }; then
   exit 0
 fi
 

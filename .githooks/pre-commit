@@ -35,11 +35,12 @@ run "guard corpus"   ./hooks/bash-guard.test.sh
 # The Agent guard's whole pass — corpus, probes and mutants — takes about two
 # seconds, so it needs no trigger.
 run "agent guard"    ./hooks/agent-guard.test.sh --mutate
-# The process gate and the waiver that is its only supported escape. Same cost
-# as the pass above, so the same lack of a trigger. The pair is inseparable: a
-# gate whose escape stops recording turns every skip back into a silence
-# indistinguishable from having followed the protocol.
-run "process guard"  ./hooks/process-guard.test.sh --mutate
+# The process gate and the waiver that is its only supported escape. Its corpus
+# and probes always run; its mutation pass, minutes, below, when what it pins
+# changes. The pair is inseparable: a gate whose escape stops recording turns
+# every skip back into a silence indistinguishable from having followed the
+# protocol.
+run "process guard"  ./hooks/process-guard.test.sh
 run "waiver"         ./hooks/waiver.test.sh
 run "guards mode"    ./hooks/guards-mode.test.sh
 run "call log"       ./hooks/call-log.test.sh
@@ -51,6 +52,7 @@ run "rules loader"   ./hooks/rules-loader.test.sh
 run "handoff prompt" ./hooks/handoff-prompt.test.sh
 run "work archive"   ./hooks/work-archive.test.sh
 run "progress"       ./hooks/progress.test.sh
+run "snapshot"       ./hooks/snapshot.test.sh
 # The tracker door. Its failure is silence too: a list that fails reads like an
 # empty backlog.
 run "tracker"        ./hooks/tracker.test.sh
@@ -61,9 +63,13 @@ run "library claims" ./skills/sharpen/check-claims.sh
 
 # The mutation pass takes minutes, so it runs only when the thing it pins is
 # being changed.
-if git diff --cached --name-only | grep -qE '^hooks/(bash-guard\.sh|bash-guard\.test\.sh|cases\.tsv|guard-test-lib\.sh)$'; then
+if git diff --cached --name-only | grep -qE '^hooks/(bash-guard\.sh|bash-guard\.test\.sh|cases\.tsv|guard-test-lib\.sh|orrery-config\.sh)$|^tests/lib/kit\.sh$'; then
   printf '  … guard changed, running the mutation pass (minutes)\n'
   run "guard mutation" ./hooks/bash-guard.test.sh --mutate
+fi
+if git diff --cached --name-only | grep -qE '^hooks/(process-guard\.sh|process-guard\.test\.sh|process-cases\.tsv|guard-test-lib\.sh|orrery-config\.sh|waiver\.sh)$|^tests/lib/kit\.sh$'; then
+  printf '  … process guard changed, running its mutation pass (minutes)\n'
+  run "process mutation" ./hooks/process-guard.test.sh --mutate
 fi
 
 if [ "$fail" -ne 0 ]; then

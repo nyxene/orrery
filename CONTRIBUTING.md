@@ -55,12 +55,22 @@ of it that goes stale:
 
 The quick mutation passes are in it because they cost seconds. The Bash
 guard's is not: if you changed `hooks/bash-guard.sh`, `hooks/cases.tsv`,
-`hooks/bash-guard.test.sh` or the shared `hooks/guard-test-lib.sh`, run it too. It takes minutes, and it is
+`hooks/bash-guard.test.sh`, the shared `hooks/guard-test-lib.sh`, `hooks/orrery-config.sh`, which the guard
+reads, or `tests/lib/kit.sh`, which its suite stands on, run it too. It takes minutes, and it is
 the only thing that proves the corpus still pins the guard rather than merely
 running beside it:
 
 ```bash
 ./hooks/bash-guard.test.sh --mutate
+```
+
+The process guard's pass is the same kind: if you changed
+`hooks/process-guard.sh`, `hooks/process-cases.tsv`, `hooks/process-guard.test.sh`,
+the shared `hooks/guard-test-lib.sh`, `hooks/orrery-config.sh` or `hooks/waiver.sh`,
+which the guard reads, or `tests/lib/kit.sh`, run it too:
+
+```bash
+./hooks/process-guard.test.sh --mutate
 ```
 
 `jq` must be on `PATH` before any hook fires.

@@ -11,8 +11,9 @@ do on your machine. Please treat findings accordingly.
 The classes that matter most:
 
 - **A guard bypass.** In a project that declares `"guards": "strict"`, a
-  command that removes files outside the session scratchpad, or performs a
-  destructive git operation, and is not refused. Without that setting nothing
+  command that removes files outside temp space (the session scratchpad,
+  /tmp, $TMPDIR), or performs a destructive git operation, and is not
+  refused. Without that setting nothing
   is refused, by design — unless a strict project is read as not strict, which
   is a bypass too.
 - **A loader that executes untrusted content.** The canon and rule loaders read

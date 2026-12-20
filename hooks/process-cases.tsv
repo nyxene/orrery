@@ -284,6 +284,27 @@ deny	cp /tmp/c.json .orrery/local/config.json
 deny	mv x .orrery/config.json && git add -A
 deny	rm -f .orrery/local/config.json
 deny	cd /repo; truncate -s0 .orrery/config.json
+deny	chmod 000 .orrery
+deny	chmod -R a-x .orrery/local
+deny	chmod 000 .Orrery/Config.json
+deny	env chown root .orrery/local/config.json
+deny	chgrp wheel .orrery/local
+deny	chflags uchg .orrery/config.json
+deny	setfacl -m u:x:--- .orrery
+deny	xattr -w com.apple.x 1 .orrery/local/config.json
+deny	xattr -c .orrery
+deny	cd /repo && chmod 0 .orrery/local/calls.tsv; ls
+allow	chmod +x hooks/bash-guard.sh
+allow	chmod 644 docs/orrery.md
+allow	xattr -l .orrery/config.json
+deny	chmod -R 700 .orrery/local/sessions/a/b
+deny	chmod 0 .orrery/work/../config.json
+allow	chmod 600 .orrery/deny-declined.json
+allow	chmod 600 .claude/orrery-deny.json
+allow	chmod +x .orrery/local/onboard/draft1/run.sh
+deny	chmod 000 .orrery/local/onboard
+allow	ls -l .orrery/local
+allow	stat .orrery
 allow	cat .orrery/config.json
 allow	jq . .orrery/local/config.json
 allow	cp .orrery/config.json /tmp/backup.json

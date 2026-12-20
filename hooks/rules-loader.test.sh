@@ -312,9 +312,10 @@ bare() { # $1 = plugin root, $2 = payload: a project with no rules of its own
   TMPDIR="$state" CLAUDE_PROJECT_DIR="$empty_project" CLAUDE_PLUGIN_ROOT="$1" bash "$hook" <<<"$2" 2>/dev/null
 }
 # --- a file that cannot be read is counted, and its neighbours load -----------
-# A link that points nowhere: unreadable for root too, which a mode is not.
+# A link that points nowhere: unreadable for root too, which a mode is not. A
+# directory named like a rule is beside them, and passed over, not counted.
 gone="$tmp/gone"; mkrule "$gone/rules/craft" a.md 'a rule beside the gap' evidence 'a day'
-ln -s "$tmp/nowhere" "$gone/rules/craft/z.md"
+ln -s "$tmp/nowhere" "$gone/rules/craft/z.md"; mkdir "$gone/rules/craft/y.md"
 out="$(bare "$gone" "$(edit_payload s-gone)")"; rc=$?
 if [ "$rc" -eq 0 ] && context "$out" | grep -q '^- a rule beside the gap$' \
    && context "$out" | grep -q 'could not be read, and so are not listed: 1\.'; then
@@ -326,6 +327,42 @@ if [ "$(wc -l <<<"$out" | tr -d ' ')" -eq 3 ] && [ -z "$(sed -n 2p <<<"$out")" ]
    && sed -n 3p <<<"$out" | grep -q '^\*\*Rule files of this scope that could not be read, and so are not listed: 1\.\*\*$'; then
   ok "a scope with no readable file is the header, one blank line, the count"
 else bad "a scope with no readable file is the header, one blank line, the count" "$out"; fi
+
+# --- each file is read on its own: nothing carries over to the next ----------
+# One awk reads each directory, so what a file sets is cleared before the next:
+# a skipped rule does not skip its neighbour, evidence is not lent, and a file
+# with no rule line does not repeat the one before.
+seq3="$tmp/seq3"; mkdir -p "$seq3/rules/craft"
+printf -- '---\nrule: a rule for github only\nevidence: its evidence\ntracker: github\n---\n' > "$seq3/rules/craft/a.md"
+mkrule "$seq3/rules/craft" b.md 'a rule with no evidence' '' ''
+mkrule "$seq3/rules/craft" c.md '' evidence 'evidence with no rule'
+out="$(context "$(bare "$seq3" "$(edit_payload s-seq3)")")"
+if [ "$(grep -c '^- ' <<<"$out")" -eq 1 ] && grep -q '^- a rule with no evidence$' <<<"$out" \
+   && grep -q '^  evidence: not recorded · b\.md$' <<<"$out"; then
+  ok "each rule file is read on its own: nothing it sets carries over to the next"
+else bad "each rule file is read on its own: nothing it sets carries over to the next" "$out"; fi
+# A value the payload ends with a newline is read as `$(…)` read it: without.
+out="$(context "$(bare "$seq3" '{"tool_name":"Edit\n","session_id":"s-nl"}')")"
+grep -q '^- a rule with no evidence$' <<<"$out" && ok "a tool name ending in a newline is read without it" ||
+  bad "a tool name ending in a newline is read without it" "$out"
+# A file its mode keeps unread is counted and its neighbour loads, as a link to
+# nowhere is; root reads it anyway, so there the case is not run.
+if [ "$(id -u)" -ne 0 ]; then
+  locked="$tmp/locked"; mkrule "$locked/rules/craft" a.md 'a rule beside a locked one' evidence 'a day'
+  mkrule "$locked/rules/craft" b.md 'a locked rule' evidence 'x'; chmod 000 "$locked/rules/craft/b.md"
+  out="$(context "$(bare "$locked" "$(edit_payload s-locked)")")"
+  if grep -q '^- a rule beside a locked one$' <<<"$out" && ! grep -q 'a locked rule' <<<"$out" \
+     && grep -q 'could not be read, and so are not listed: 1\.' <<<"$out"; then
+    ok "a rule file its mode keeps unread is counted, and its neighbour loads"
+  else bad "a rule file its mode keeps unread is counted, and its neighbour loads" "$out"; fi
+fi
+# And if awk fails all the same, every file it was given is counted: the scope
+# is said to be unread, never silently empty.
+badawk="$tmp/badawk"; mkdir -p "$badawk"; printf '#!/bin/sh\nexit 2\n' > "$badawk/awk"; chmod +x "$badawk/awk"
+out="$(context "$(PATH="$badawk:$PATH" bare "$seq3" "$(edit_payload s-badawk)")")"
+if ! grep -q '^- ' <<<"$out" && grep -q 'could not be read, and so are not listed: 3\.' <<<"$out"; then
+  ok "an awk that fails counts every file it was given"
+else bad "an awk that fails counts every file it was given" "$out"; fi
 
 # --- input that is not JSON ends quietly, never with a blocking status --------
 out="$(bare "$root" 'not json')"; rc=$?
