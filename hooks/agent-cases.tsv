@@ -37,6 +37,10 @@ deny	auditor	Check the corpus. Use SendMessage at the end.
 deny	scout	Map the tree, then send your findings to the team lead via SendMessage.
 # The recipient named without the tool: a brief that says where but not how.
 deny	reviewer	Audit this change and report back to main when you are done.
+# A brief outside ASCII is read by grep, as every brief once was: a line at a
+# time, case folded as the platform folds it.
+allow	reviewer	Révise ce changement, puis SendMessage({to: "main"}) avec le rapport.
+deny	reviewer	Révise ce changement, puis SendMessage({to: "team-lead"}) avec le rapport.
 
 # --- the accepted limit, written down so it is a decision and not a surprise -
 # The threat here is forgetting, not sabotage: a brief that mentions the call

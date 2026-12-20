@@ -18,23 +18,14 @@ set -uo pipefail
 # This suite proves what the hook does where a project asked for the strict mode;
 # what it does with no setting is `hooks/guards-mode.test.sh`.
 export ORRERY_GUARDS=strict
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/permissions-check.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
-
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/permissions-check-test.XXXXXX")"
-# Canonicalised, because the script under test resolves paths itself and prints
-# them, and this suite asserts on that text. On macOS $TMPDIR lives under
-# /var/folders, a symlink into /private/var, so an unresolved fixture path and a
-# resolved one differ by a prefix and four cases fail against correct code. It
-# passes on Linux and under a sandbox handing out a /tmp path — which is how it
-# survived review: green everywhere anyone had run it.
-tmp="$(cd "$tmp" && pwd -P)"
+# The kit: assertions, a temp root, and git fixtures that inherit nothing. Its
+# temp root is a physical path, which this suite needs: the script under test
+# resolves paths itself and prints them, and /var/folders is a symlink on macOS.
+. "$here/../tests/lib/kit.sh"
+tmp="$KIT_TMP"
 # u+rwX first: several cases plant unwritable directories and unreadable files.
 trap 'chmod -R u+rwX "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 
@@ -82,8 +73,7 @@ scenario() { # rest = shipped deny rules; sets $root $home $proj
   n=$((n + 1))
   root="$tmp/s$n/root"; home="$tmp/s$n/home"; proj="$tmp/s$n/project"
   mkdir -p "$home" "$proj/.claude" "$proj/.orrery"
-  git init -q -b main "$proj"
-  git -C "$proj" config user.email t@example.invalid; git -C "$proj" config user.name t
+  kit_repo "$proj"
   mkroot "$root" "1.2.3" "$@"
 }
 
@@ -642,5 +632,4 @@ else
   ok "41 the old state is carried into .orrery/local/ and the finding is not repeated"
 fi
 
-printf '\n%s cases, %s passing, %s failing\n' "$((pass + fail))" "$pass" "$fail"
-[ "$fail" -eq 0 ]
+kit_done

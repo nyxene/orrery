@@ -43,7 +43,7 @@ show_difference() { # $1 = expected, $2 = actual
 # is in the list because the hook names the gates it runs, and a gate whose
 # files are not here is red on the first commit rather than on some later one.
 SCOPE=(CANON.md README.md .claude/CLAUDE.md CHANGELOG.md .githooks
-       skills agents rules hooks install)
+       skills agents rules hooks install tests)
 
 # The same list without the changelog, for the counting pass below. A release
 # note describes a past state by construction: 0.10.0's notes say seventeen
@@ -83,8 +83,15 @@ FIXTURES=(--exclude='*.test.sh' --exclude=cases.tsv --exclude=agent-cases.tsv)
 missing=""
 while read -r p; do
   [ -e "$p" ] || missing="$missing $p"
-done < <(grep -rhoE "${FIXTURES[@]}" '(^|[^A-Za-z0-9_.-])(skills|agents|rules|hooks|install)/[A-Za-z0-9_./-]+\.(md|sh|json|tsv)' \
-           "${PATH_SCOPE[@]}" 2>/dev/null | sed -E 's#^[^a-z]##' | sort -u)
+# Only the lines that can hold one, as the counts below; read as text (-a), since
+# a file holding a NUL is "binary" to grep, which then says only that it matched;
+# and matched byte by byte (C), or such a line yields half a character that stops
+# the sed, and every path after it goes unread — and a line that is not UTF-8 is
+# never printed at all. Every pattern here is ASCII, so a byte match is the match.
+done < <(LC_ALL=C grep -rahF "${FIXTURES[@]}" -e skills/ -e agents/ -e rules/ -e hooks/ -e install/ -e tests/ \
+           "${PATH_SCOPE[@]}" 2>/dev/null |
+         LC_ALL=C grep -aoE '(^|[^A-Za-z0-9_.-])(skills|agents|rules|hooks|install|tests)/[A-Za-z0-9_./-]+\.(md|sh|json|tsv)' |
+         LC_ALL=C sed -E 's#^[^a-z]##' | sort -u)
 if [ -z "$missing" ]; then ok "every named path resolves"
 else bad "dangling paths"; for p in $missing; do note "$p"; done; fi
 
@@ -129,9 +136,18 @@ word() { case "$1" in
 # sentences were kept current, this check printed a tick, and the stale one was
 # the first thing a reader saw. The extraction is lowered rather than matched
 # twice, because the comparison below is against the lower-case word form.
+#
+# The scope is read once for all five, and only its lines naming a noun go through
+# the patterns: five recursive case-blind greps were a third of this run. No match
+# of one pattern overlaps another's — each ends at its own noun — so one grep finds
+# what five did, and each count keeps what its own pattern matches whole.
+count_re=('(eleven|ten|twelve|thirteen|fourteen|[0-9]+) skills' '[0-9]+ rules' '(three|four|five|[0-9]+) agents'
+          '(four|five|six|seven|eight|nine|ten|eleven|[0-9]+) hooks' '[0-9]+ deny rules')
+stated_all=$(LC_ALL=C grep -rahiF "${FIXTURES[@]}" -e skills -e rules -e agents -e hooks "${COUNT_SCOPE[@]}" 2>/dev/null |
+               LC_ALL=C grep -aoiE "${count_re[@]/#/-e}")   # as text and by byte, as the path check
 check_count() { # $1 = what, $2 = expected, $3 = regex capturing the stated number
   local stated
-  stated=$(grep -rhoiE "${FIXTURES[@]}" "$3" "${COUNT_SCOPE[@]}" 2>/dev/null \
+  stated=$(grep -xiE "$3" <<<"$stated_all" \
              | grep -oiE '[0-9]+|three|fourteen|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen' \
              | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')
   if [ -z "$stated" ]; then note "$1: nothing states it ($2 on disk)"; return; fi
@@ -142,11 +158,11 @@ check_count() { # $1 = what, $2 = expected, $3 = regex capturing the stated numb
   done
   ok "$1: $2, and every sentence agrees"
 }
-check_count "skills"     "$n_skills" '(eleven|ten|twelve|thirteen|fourteen|[0-9]+) skills'
-check_count "rules"      "$n_rules"  '[0-9]+ rules'
-check_count "agents"     "$n_agents" '(three|four|five|[0-9]+) agents'
-check_count "hooks"      "$n_hooks"  '(four|five|six|seven|eight|nine|ten|eleven|[0-9]+) hooks'
-check_count "deny rules" "$n_deny"   '[0-9]+ deny rules'
+check_count "skills"     "$n_skills" "${count_re[0]}"
+check_count "rules"      "$n_rules"  "${count_re[1]}"
+check_count "agents"     "$n_agents" "${count_re[2]}"
+check_count "hooks"      "$n_hooks"  "${count_re[3]}"
+check_count "deny rules" "$n_deny"   "${count_re[4]}"
 
 # --- 3. The manifest ships every skill --------------------------------------
 # A skill missing from this list does not ship, and nothing reports it.
@@ -185,9 +201,21 @@ fi
 # own rules under .claude/rules/, which this sweep never sees — a rule shipped
 # here carries `evidence:` and the check says so, rather than accepting both and
 # letting an unsanitized one through.
-thin=""
-for f in rules/*/*.md; do
-  grep -q '^rule:' "$f" && grep -q '^evidence:' "$f" || thin="$thin $f"
+#
+# One awk says of every rule whether it carries both, and whether it carries the
+# provenance the check below refuses, where up to three greps a rule asked. A
+# file it cannot open stops it, so then it reads them one at a time and only that
+# one goes unnamed. Byte by byte (C), here and at the frontmatter's awk: in a
+# UTF-8 locale macOS's awk stops at the first line that is not UTF-8, and what
+# that file held after it went unread.
+thin="" rule_files=(rules/*/*.md)
+rule_awk='FNR == 1 { r = e = 0 } /^rule:/ { r = 1 } /^evidence:/ { e = 1 }
+          r && e && !(FILENAME in whole) { whole[FILENAME]; print "whole " FILENAME }
+          /^(learned|origin):/ && !(FILENAME in res) { res[FILENAME]; print "residue " FILENAME }'
+marks=$(LC_ALL=C awk "$rule_awk" "${rule_files[@]}" 2>/dev/null) ||
+  marks=$(for f in "${rule_files[@]}"; do LC_ALL=C awk "$rule_awk" "$f"; done)
+for f in "${rule_files[@]}"; do
+  case $'\n'"$marks"$'\n' in *$'\n'"whole $f"$'\n'*) ;; *) thin="$thin $f" ;; esac
 done
 if [ -z "$thin" ]; then ok "every rule has rule/evidence"
 else bad "rules missing frontmatter the loader requires"; for f in $thin; do note "$f"; done; fi
@@ -198,8 +226,8 @@ else bad "rules missing frontmatter the loader requires"; for f in $thin; do not
 # still on it is private residue that a promotion missed. CLAUDE.md states the
 # discipline; this is the part of it a command can hold.
 residue=""
-for f in rules/*/*.md; do
-  grep -qE '^(learned|origin):' "$f" && residue="$residue $f"
+for f in "${rule_files[@]}"; do
+  case $'\n'"$marks"$'\n' in *$'\n'"residue $f"$'\n'*) residue="$residue $f" ;; esac
 done
 if [ -z "$residue" ]; then ok "no rule carries workshop provenance"
 else bad "rules carrying provenance that sanitization should have stripped"; for f in $residue; do note "$f"; done; fi
@@ -260,12 +288,20 @@ fi
 # This says nothing about whether the rule is right — only that the thing the
 # corpus points at is still there. A rule contains spaces, so misses are
 # collected one per line and read back with field splitting off.
-absent=""
+# One jq names the absent ones, where a jq a rule asked. The file is slurped and
+# its last document decides, as the last output decided each jq's status: an empty
+# file is then no document, whose deny list holds nothing, so every rule is named
+# — read unslurped, jq ran on nothing, printed nothing and exited 0, which read as
+# none absent. A file jq cannot read names them all too, as each failing jq did.
+# The rules go in as one argument, a line each, which any jq takes.
+absent="" deferred=()
 while IFS= read -r rule; do
-  [ -n "$rule" ] || continue
-  jq -e --arg r "$rule" '.permissions.deny | index($r)' hooks/permissions.json >/dev/null 2>&1 \
-    || absent="$absent$rule"$'\n'
+  [ -n "$rule" ] && deferred+=("$rule")
 done < <(grep -oE '#[[:space:]]*Bash\([^)]*\)' hooks/cases.tsv | sed 's/^#[[:space:]]*//' | sort -u)
+[ "${#deferred[@]}" -eq 0 ] ||
+  absent=$(jq -rs --arg rules "$(printf '%s\n' "${deferred[@]}")" '.[-1].permissions.deny as $d
+             | $rules | split("\n")[] | select(. != "") | . as $r | select(($d | index($r)) == null)' \
+             hooks/permissions.json 2>/dev/null) || absent=$(printf '%s\n' "${deferred[@]}")
 if [ -z "$absent" ]; then ok "every deny rule the corpus defers to still exists"
 else
   bad "the corpus defers to deny rules that are not in permissions.json"
@@ -304,9 +340,11 @@ else bad "hooks/ and hooks.json name different scripts"
      note "on disk:    $(printf '%s' "$scripts" | tr '\n' ' ')"
      note "registered: $(printf '%s' "$registered" | tr '\n' ' ')"; fi
 
-unrun=""
+# The hook is read once and each name looked for in it by the shell, where a grep
+# a suite did the same; a name holds no newline, so a match within a line is all grep could find.
+unrun="" gates_text="$(cat .githooks/pre-commit)"
 for f in hooks/*.test.sh; do
-  grep -qF "$f" .githooks/pre-commit || unrun="$unrun $f"
+  case "$gates_text" in *"$f"*) ;; *) unrun="$unrun $f" ;; esac
 done
 if [ -z "$unrun" ]; then ok "every hook suite is run by the pre-commit gate"
 else bad "hook suites that no gate runs"; for f in $unrun; do note "$f"; done; fi
@@ -341,16 +379,23 @@ else bad "hooks.json carries a prose key the CLI rejects at load — move it to 
 #
 # One pattern rather than a parser: a plain scalar may not carry a colon
 # followed by a space, and that is the rule a prose description trips over.
-unparseable=""
-for f in skills/*/SKILL.md agents/*.md rules/*/*.md; do
-  [ -f "$f" ] || continue
-  keys=$(awk 'NR==1 && $0!="---" { exit } NR>1 && $0=="---" { exit }
-              NR>1 && match($0, /^[A-Za-z_-]+: /) {
-                v=substr($0,RLENGTH+1)
-                if (v !~ /^["'"'"'[{]/ && v ~ /: /) print substr($0,1,RLENGTH-2)
-              }' "$f")
-  [ -n "$keys" ] && unparseable="$unparseable $f:$(printf '%s' "$keys" | tr '\n' ',')"
-done
+#
+# One awk reads every file, a line `file:key,key` for each with such a value, where
+# an awk and a tr a file did; a file it cannot open stops it, so then one at a time.
+unparseable="" fm_files=() fm_all=""
+for f in skills/*/SKILL.md agents/*.md rules/*/*.md; do [ -f "$f" ] && fm_files+=("$f"); done
+fm_awk='function flush() { if (keys != "") print file ":" keys; keys = "" }
+  FNR == 1 { flush(); file = FILENAME; stop = ($0 != "---"); next }
+  stop { next }
+  $0 == "---" { stop = 1; next }
+  match($0, /^[A-Za-z_-]+: /) {
+    v = substr($0, RLENGTH + 1)
+    if (v !~ /^["'"'"'[{]/ && v ~ /: /) keys = keys (keys == "" ? "" : ",") substr($0, 1, RLENGTH - 2)
+  }
+  END { flush() }'
+[ "${#fm_files[@]}" -eq 0 ] || fm_all=$(LC_ALL=C awk "$fm_awk" "${fm_files[@]}" 2>/dev/null) ||
+  fm_all=$(for f in "${fm_files[@]}"; do LC_ALL=C awk "$fm_awk" "$f"; done)
+while IFS= read -r l; do [ -n "$l" ] && unparseable="$unparseable $l"; done <<<"$fm_all"
 if [ -z "$unparseable" ]; then ok "every skill, agent and rule frontmatter parses as YAML"
 else bad "frontmatter carries an unquoted value containing a colon and a space"
      for f in $unparseable; do note "$f"; done; fi

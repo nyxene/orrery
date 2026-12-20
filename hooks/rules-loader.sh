@@ -52,13 +52,25 @@ input="$(cat)"
 
 # The root is printed, so it is made absolute first — the fallback is a path
 # relative to this script, which names nothing from the session's directory.
-root="${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}"
-root="$(CDPATH='' cd -- "$root" 2>/dev/null && pwd -P)" || root="${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}"
+# This file's directory by the shell, not `dirname`: a program before every call.
+here="${0%/*}"
+case "$0" in */*) [ -n "$here" ] || here=/ ;; *) here=. ;; esac
+root="${CLAUDE_PLUGIN_ROOT:-$here/..}"
+root="$(CDPATH='' cd -- "$root" 2>/dev/null && pwd -P)" || root="${CLAUDE_PLUGIN_ROOT:-$here/..}"
 # shellcheck source=hooks/orrery-config.sh
-. "$(dirname "$0")/orrery-config.sh"
-# The tree the call runs in, from the harness; the launch directory when the
-# payload has none or jq cannot read it. The markers live in its `.orrery/local/`.
-cwd="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
+. "$here/orrery-config.sh"
+# What the payload says, in one jq where four took a program each, before every
+# tool call: each value as `jq -r` printed it into `$(…)`, without its NUL bytes
+# and trailing newlines, a non-string as compact JSON; a command only from a
+# `tool_input` that is an object; all of them empty unless the input is one JSON
+# object. The tree the call runs in is the launch directory when the payload has
+# none; the markers live in its `.orrery/local/`.
+cwd="" tool="" session="" cmd=""
+eval "$(jq -rs 'def v: if type == "string" then . else tojson end | explode | map(select(. != 0)) | . as $e
+    | ((first(range(length - 1; -1; -1) | select($e[.] != 10))) // -1) as $i | $e[0:$i + 1] | implode;
+  if length == 1 and (.[0] | type) == "object" then .[0]
+    | @sh "cwd=\(.cwd // "" | v) tool=\(.tool_name // "" | v) session=\(.session_id // "nosession" | v) cmd=\((.tool_input | objects | .command) // "" | v)"
+  else empty end' <<<"$input" 2>/dev/null)" 2>/dev/null || true
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="${CLAUDE_PROJECT_DIR:-$PWD}"
 
 # A loader cannot deny. Without jq it says so once, then stays quiet rather than
@@ -73,22 +85,18 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-tool="$(jq -r '.tool_name // empty' <<<"$input")"
-session="$(jq -r '.session_id // "nosession"' <<<"$input")"
-
 # Which scope this tool call is about to enter. A tool with no scope is most
 # tool calls, and they cost nothing here.
 case "$tool" in
   Agent|Task) scope=agents ;;
   Edit|Write|NotebookEdit) scope=craft ;;
   Bash)
-    cmd="$(jq -r '.tool_input.command // empty' <<<"$input")"
     case " $cmd " in
       # The process rules — consent, fix it now — ride `gh`, and a project with no
       # tracker types no `gh`: there the push is the outward act. The first push
       # of a session loads them; after that a push is a git command like any other.
       *" git push"*)
-        scope=process
+        scope=process; orrery_at "$cwd"
         [ ! -e "$(orrery_marker "rules-$session-process" "$cwd")" ] || scope=git ;;
       *" git "*|" git "*|"git "*) scope=git ;;
       *" gh "*|"gh "*) scope=process ;;
@@ -122,11 +130,15 @@ if [ -d "$plugin_dir" ] && shown "$plugin_dir"; then
   where="$where, in $plugin_dir/ unless it gives a path"
 fi
 
+# The repository's roots and its declared tracker, read once for the marker and
+# the rules below: one git and one jq, where each question took its own.
+orrery_at "$cwd"
+
 # Taken atomically: of several calls made side by side exactly one creates the
 # marker, and the others leave quietly. Testing for it and then writing it let
 # each of them emit the scope.
 marker="$(orrery_marker "rules-$session-$scope" "$cwd")"
-mkdir -p "$(dirname "$marker")" 2>/dev/null || exit 0
+[ -d "${marker%/*}" ] || mkdir -p "${marker%/*}" 2>/dev/null || exit 0
 ( set -C; : > "$marker" ) 2>/dev/null || exit 0
 taken="$marker"
 
@@ -146,34 +158,52 @@ tracker="$(orrery_tracker "$cwd")"
 # load; a link that points nowhere is such a file, so it is not passed over.
 # `host` is set by a rule of the project's own that was emitted, which is what
 # the crowding warning asks about.
+#
+# One awk reads each directory, file by file as before: a program for each file
+# was most of a loader's run. So what awk could not open is told apart first —
+# anything but a readable file — and if awk fails all the same, every file it
+# was given is counted. A directory, which macOS's awk and gawk read as an
+# empty file, is passed over on every awk. Anything else that is not a regular
+# file — a FIFO, a device, a link to one — is counted: read, a FIFO held the
+# call, and a device was read as whatever it gave.
 body="" n=0 skipped=0 host=""
 for dir in "$plugin_dir" "$local_dir"; do
   [ -d "$dir" ] || continue
   if [ "$dir" = "$plugin_dir" ]; then label="" note=""; else label=".claude/rules/$scope/" note=" (this project)"; fi
+  files=()
   for f in "$dir"/*.md; do
     [ -e "$f" ] || [ -L "$f" ] || continue
-    if one="$(LC_ALL=C awk -v path="$label$(basename "$f")$note" -v tracker="$tracker" '
-        function val(s) { sub(/^[a-z]+:([[:space:]]|\302\240)*/, "", s); gsub(/^"|"$/, "", s); return s }
-        /^---$/ { fm++; if (fm == 2) exit; next }
-        fm == 1 && /^tracker:/  { skip = (val($0) != tracker) }
-        fm == 1 && /^rule:/     { r = val($0) }
-        fm == 1 && /^evidence:/ { e = val($0) }
-        fm == 1 && /^cost:/     { c = val($0) }
-        END {
-          # Not `next`: it is illegal in an END block, and awk exits 2 rather
-          # than skipping the file — which once emptied the entire scope, from
-          # both directories, over one rule missing its `rule:` line.
-          if (r != "" && !skip) {
-            ev = (e != "" ? e : (c != "" ? c : "not recorded"))
-            printf "- %s\n  evidence: %s · %s\n", r, ev, path
-          }
-        }
-      ' "$f" 2>/dev/null)"; then
-      [ -z "$one" ] || { body="$body$one"$'\n'; n=$((n + 1)); [ -z "$note" ] || host=1; }
-    else
-      skipped=$((skipped + 1))
-    fi
+    [ ! -d "$f" ] || continue
+    if [ -f "$f" ] && [ -r "$f" ]; then files+=("$f"); else skipped=$((skipped + 1)); fi
   done
+  [ "${#files[@]}" -gt 0 ] || continue
+  if one="$(LC_ALL=C awk -v label="$label" -v note="$note" -v tracker="$tracker" '
+      function val(s) { sub(/^[a-z]+:([[:space:]]|\302\240)*/, "", s); gsub(/^"|"$/, "", s); return s }
+      # A file`s line, once the next file starts or the input ends. Not `next` in
+      # an END block: it is illegal there, and awk exits 2 rather than skipping
+      # the file — which once emptied the entire scope, from both directories,
+      # over one rule missing its `rule:` line.
+      function emit() {
+        if (r != "" && !skip) {
+          ev = (e != "" ? e : (c != "" ? c : "not recorded"))
+          printf "- %s\n  evidence: %s · %s\n", r, ev, label path note; k++
+        }
+        fm = 0; r = ""; e = ""; c = ""; skip = 0; done = 0
+      }
+      FNR == 1 { if (path != "") emit(); path = FILENAME; sub(/.*\//, "", path) }
+      done { next }
+      /^---$/ { fm++; if (fm == 2) done = 1; next }
+      fm == 1 && /^tracker:/  { skip = (val($0) != tracker) }
+      fm == 1 && /^rule:/     { r = val($0) }
+      fm == 1 && /^evidence:/ { e = val($0) }
+      fm == 1 && /^cost:/     { c = val($0) }
+      END { if (path != "") emit(); printf "\037%d", k }
+    ' "${files[@]}" 2>/dev/null)"; then
+    k="${one##*$'\037'}"; one="${one%$'\037'*}"
+    [ "$k" -eq 0 ] || { body="$body$one"; n=$((n + k)); [ -z "$note" ] || host=1; }
+  else
+    skipped=$((skipped + ${#files[@]}))
+  fi
 done
 body="${body%$'\n'}"
 

@@ -15,19 +15,12 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/progress.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$2], got [$3]"; fi; }
-
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/progress-test.XXXXXX")" || exit 1
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
+tmp="$KIT_TMP"
 state="$tmp/state"; mkdir -p "$state"
-main="$tmp/main"; mkdir -p "$main"
-git -C "$main" init -q -b main
-git -C "$main" config user.email t@example.invalid; git -C "$main" config user.name t
+main="$tmp/main"; kit_repo "$main"
 git -C "$main" commit -q --allow-empty -m init
 git -C "$main" worktree add -q -b b1 "$main/wt/task-one" 2>/dev/null
 wt="$main/wt/task-one"
@@ -204,5 +197,4 @@ call a1 Bash '{"command":"echo SECRET-TOKEN-123 >> .orrery/work/task-one/progres
 if grep -rq 'SECRET-TOKEN-123' "$state"; then bad "32 nothing a call carried is kept" "the command reached the marker"
 else ok "32 nothing a call carried is kept"; fi
 
-printf '\n%s checks, %s failing\n' "$((pass + fail))" "$fail"
-[ "$fail" -eq 0 ]
+kit_done

@@ -88,6 +88,7 @@ fi
 # Under --no-log the baseline is only looked up, in either place.
 # shellcheck source=hooks/orrery-config.sh
 . "$(dirname "$0")/../../hooks/orrery-config.sh"
+orrery_at "$PROJECT" # read once: the roots and declared keys asked below cost no git or jq of their own
 if [ "$NOLOG" = 1 ]; then
   d="$(orrery_local_read doctor/cache-digest "$DIGEST_FILE" "$PROJECT")"
   [ -z "$d" ] || DIGEST_FILE="$d"
@@ -717,6 +718,20 @@ fi
 top="$(orrery_toplevel "$PROJECT")" problem="" tracker="" host=""
 [ -z "$top" ] || { problem="$(orrery_config_problem "$PROJECT")"; tracker="$(orrery_tracker "$PROJECT")"; host="$(orrery_code_host "$PROJECT")"; }
 if [ -n "$top" ]; then
+  # Which file sets each key named below, and what this machine's file adds: one jq over the two files as
+  # orrery_config_source and orrery_config_json read them, not two to four a question; unread, each is the default.
+  # On stdin, as they read them, so no size is too long for an argument; a control character in a key is a ?,
+  # or a newline in one would end the line read here and drop the gate keys and the areas count after it.
+  lcfg="$(orrery_config_local_file "$PROJECT")"
+  IFS=$'\037' read -r tsrc psrc dsrc bsrc lkeys lgate nareas <<<"$(printf '%s\n%s\n' "$(orrery_config_obj "$lcfg")" \
+    "$(orrery_config_obj "$(orrery_config_file "$PROJECT")")" | jq -rs '.[0] as $l | .[1] as $c
+    | def src($k): if $c | has($k) then "committed" elif $l | has($k) then "local" else "default" end;
+      def plain: explode | map(if . < 32 or . == 127 then 63 else . end) | implode;
+    [src("tracker"), src("planDirectory"), src("debtLabels"), src("debtPool"),
+     ([$l | keys[] | select(. as $k | $c | has($k) | not)] | join(", ") | plain),
+     ([$l | to_entries[] | .key as $k | select(($k == "callLog" or $k == "tracker" or $k == "branchFlow") and ($c | has($k) | not)) | "\($k)=\(.value | tojson)"] | join(", ") | plain),
+     ((($l + $c).areas | arrays | length) // "" | tostring)] | join("\u001f")' 2>/dev/null)"
+  : "${tsrc:=default}" "${psrc:=default}" "${dsrc:=default}" "${bsrc:=default}"
   case "$problem" in
     malformed) bad ".orrery/config.json does not parse — every declaration in it reads as its default"
                row "config" "malformed" ;;
@@ -726,23 +741,18 @@ if [ -n "$top" ]; then
                row "config" "both malformed" ;;
     missing)   warn "no .orrery/config.json beside a GitHub remote, and no tracker in .orrery/local/config.json — the tracker reads as none, so a branch's first push is gated rather than gh pr create; declare \"tracker\": \"github\" to keep the pull request as the gate"
                row "config" "missing" ;;
-    unknown-tracker) warn "tracker \"$(orrery_config tracker "" "$PROJECT")\" ($(orrery_config_source tracker "$PROJECT") config) is not one Orrery knows, so it reads as none — a branch's first push is gated rather than gh pr create; declare \"github\" or \"none\""
+    unknown-tracker) warn "tracker \"$(orrery_config tracker "" "$PROJECT")\" ($tsrc config) is not one Orrery knows, so it reads as none — a branch's first push is gated rather than gh pr create; declare \"github\" or \"none\""
                row "config" "unknown tracker" ;;
     tracker-without-host) warn "tracker github is declared but origin is not on GitHub — neither the pull-request gate nor the first-push gate fires, and gh cannot infer a repository; add a GitHub origin or declare \"tracker\": \"none\""
                row "config" "tracker without host" ;;
-    *)         ok "config read: tracker $tracker ($(orrery_config_source tracker "$PROJECT"))"
+    *)         ok "config read: tracker $tracker ($tsrc)"
                row "config" "tracker $tracker" ;;
   esac
   # This machine's settings: outside review, so what they set is said by name —
   # a gate key loudest. A `local/` with no `.gitignore` at all is repaired by this
   # very run, which wrote its log there through `orrery_local_ensure`; one whose
   # `.gitignore` was edited to cover less is not, so that is asked of git below.
-  lcfg="$(orrery_config_local_file "$PROJECT")"
   if [ -e "$lcfg" ]; then
-    lkeys="$(jq -r --argjson c "$(orrery_config_obj "$(orrery_config_file "$PROJECT")")" \
-      '[keys[] | select(. as $k | $c | has($k) | not)] | join(", ")' "$lcfg" 2>/dev/null || true)"
-    lgate="$(jq -r --argjson c "$(orrery_config_obj "$(orrery_config_file "$PROJECT")")" \
-      '[to_entries[] | .key as $k | select(($k == "callLog" or $k == "tracker" or $k == "branchFlow") and ($c | has($k) | not)) | "\($k)=\(.value | tojson)"] | join(", ")' "$lcfg" 2>/dev/null || true)"
     if [ -n "$lgate" ]; then
       warn "this machine's .orrery/local/config.json sets $lgate — gate settings outside review"
     elif [ -n "$lkeys" ]; then
@@ -756,17 +766,13 @@ if [ -n "$top" ]; then
   fi
   # Retired: a plan is the work's item, `.orrery/work/<work>/item.md`, and no
   # skill reads this key. The file is the person's, so the line says whose edit it is.
-  psrc="$(orrery_config_source planDirectory "$PROJECT")"
   if [ "$psrc" != default ]; then
     warn "planDirectory is retired ($psrc config) — plans live in the work's item, .orrery/work/<work>/item.md; remove the key from that file (a person's edit — the model may not write it); existing plan files stay as history"
     row "planDirectory" "retired, still declared"
   fi
-  dsrc="$(orrery_config_source debtLabels "$PROJECT")"
   [ "$dsrc" = default ] || { warn "debtLabels is retired ($dsrc config) — replaced by areas, and read in legacy mode only while areas is absent; move it to that key (a person's edit — the model may not write it)"; row "debtLabels" "retired, still declared"; }
   # Session start no longer lists a retired key, so this is where a host hears of it.
-  bsrc="$(orrery_config_source debtPool "$PROJECT")"
   [ "$bsrc" = default ] || { warn "debtPool is retired ($bsrc config) — nothing reads it and no task owes a debt quota; remove the key from that file (a person's edit — the model may not write it)"; row "debtPool" "retired, still declared"; }
-  nareas="$(jq -r '.areas | arrays | length' <<<"$(orrery_config_json "$PROJECT")" 2>/dev/null || true)"
   [ "${nareas:-0}" -le 8 ] || warn "areas declares $nareas values; the method allows at most eight, since a longer axis stops sorting anything (a person's edit)"
   # Copied once into `.orrery/` when a hook first needed them, and left where
   # they were so nothing was lost. One is still read: `.claude/orrery-deny.json`,

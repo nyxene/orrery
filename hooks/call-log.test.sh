@@ -19,19 +19,13 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/call-log.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
-
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/call-log-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
+tmp="$KIT_TMP"
 
 # A new repository; prints the path its log will have.
 fresh() { # $1 = name
-  mkdir -p "$tmp/$1" && git -C "$tmp/$1" init -q -b main
-  git -C "$tmp/$1" config user.email t@example.invalid; git -C "$tmp/$1" config user.name t
+  kit_repo "$tmp/$1"
   printf '%s/.orrery/local/calls.tsv' "$tmp/$1"
 }
 # One call through the hook, launched in the log's repository. Prints what the
@@ -270,9 +264,7 @@ fi
 # it against the directory the tool call ran in — so every `cd` into a
 # subdirectory started a new log. One host project accumulated twenty.
 
-proj="$tmp/proj"; mkdir -p "$proj/sub/deeper"
-git -C "$proj" init -q -b main
-git -C "$proj" config user.email t@example.invalid; git -C "$proj" config user.name t
+proj="$tmp/proj"; mkdir -p "$proj/sub/deeper"; kit_repo "$proj"
 git -C "$proj" commit -q --allow-empty -m init
 git -C "$proj" worktree add -q -b w "$proj/.claude/worktrees/w" 2>/dev/null
 evt='{"session_id":"r1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"r_1","tool_input":{"command":"ls"}}'
@@ -450,6 +442,8 @@ eq_v "a named spawn typed with a tab inside auditor registers as other" "other" 
 msg="$(cd "$tmp/n6" && env -u CLAUDE_PROJECT_DIR bash "$hook" --purge 2>&1)"
 [ -f "$(reg_of "$log")" ] && [ ! -s "$(reg_of "$log")" ] && grep -q "purged 1 lines from .*agents.tsv" <<<"$msg" \
   && ok "--purge empties the registry too, and says so" || bad "--purge empties the registry too" "$msg"
+log="$(fresh n7)"; run "$log" "$(msg $'x:audi\ttor' a9f3 main $'## Verdict\nCLEAN')"; run "$log" "$(msg orrery:auditor a9f3 $'ma\tin' $'## Verdict\nCLEAN')"
+eq_v "a message typed with a tab inside auditor, or sent to a tab inside main, writes nothing" "0" "$(cat "$log" 2>/dev/null | wc -l | tr -d ' ')"
 log="$(fresh n5)"; mkdir -p "${log%/*}"; for i in $(seq 1 100); do printf 'T\tfp\t%064d\tother\n' "$i"; done > "$(reg_of "$log")"
 ( cd "$tmp/n5" && ORRERY_CALL_LOG_MAX=4096 CLAUDE_PROJECT_DIR="$tmp/n5" bash "$hook" <<<"$(spawn PostToolUse auditor "$nid")" >/dev/null 2>&1 )
 eq_v "the registry is trimmed by bytes like the log, the new row kept" "yes auditor" \
@@ -515,5 +509,42 @@ eq_v "the newest 200 verdicts survive the trim, oldest first" "v51 v250 200" \
 [ "$(wc -c < "$log" | tr -d ' ')" -lt "$before" ] && [ "$(head -201 "$log" | tail -1 | cut -f6)" = call ] \
   && ok "and the rest is still halved, verdicts first" || bad "and the rest is still halved, verdicts first" "$(head -c 300 "$log")"
 
-printf '\n%s cases, %s passing, %s failing\n' "$((pass + fail))" "$pass" "$fail"
-[ "$fail" -eq 0 ]
+# --- what a call costs --------------------------------------------------------
+# The hook runs before and after every tool call, and on a Mac each program it
+# starts costs that call 3 to 15 ms: asking one question at a time it started 14
+# and took 130 ms. Counted on a PATH of wrappers that log each start, and held
+# to the exact number: cat, jq, git, a hashing tool and stat; a second stat
+# where the first spelling is not this platform's; `date` under a bash with no
+# clock; and a second jq only where the project has a settings file to read.
+shim="$tmp/shim"; mkdir -p "$shim"
+for p in git jq awk cat grep sed head tail tr cut wc sort uniq date mkdir rm mv cp env dirname basename shasum sha256sum \
+         stat find ls readlink mktemp tee id uname perl touch chmod ln od xargs cmp expr seq locale; do
+  r="$(command -v "$p")" || continue
+  printf '#!/bin/sh\necho %s >> "$SHIM_LOG"\nexec '\''%s'\'' "$@"\n' "$p" "$r" > "$shim/$p"; chmod +x "$shim/$p"
+done
+starts() { # $1 = a new repository's name, $2 = its settings, if any; prints the rows two calls left and the programs the second started
+  local log; log="$(fresh "$1")"
+  [ -z "${2:-}" ] || { mkdir -p "$tmp/$1/.orrery"; printf '%s' "$2" > "$tmp/$1/.orrery/config.json"; }
+  run "$log" "$bash_payload"; : > "$tmp/shim.log"
+  ( cd "$tmp/$1" && env -u ORRERY_CALL_LOG CLAUDE_PROJECT_DIR="$tmp/$1" PATH="$shim" SHIM_LOG="$tmp/shim.log" "$(command -v bash)" "$hook" <<<"$bash_payload" >/dev/null 2>&1 )
+  printf '%s %s' "$(wc -l < "$log" | tr -d ' ')" "$(wc -l < "$tmp/shim.log" | tr -d ' ')"
+}
+want=5
+stat -f%z "$tmp" >/dev/null 2>&1 || want=$((want + 1))
+"$(command -v bash)" -c '[ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 3 ]; }' || want=$((want + 1))
+got="$(starts cost)"
+if [ "$got" = "2 $want" ]; then ok "a call starts $want programs"
+else bad "a call starts $want programs" "rows written and programs started: $got; $(sort "$tmp/shim.log" | uniq -c | tr -s ' \n' ' ')"; fi
+got="$(starts cost-set '{"callLog":true}')"
+if [ "$got" = "2 $((want + 1))" ]; then ok "and one more, a jq, where the project has settings"
+else bad "and one more, a jq, where the project has settings" "rows written and programs started: $got, not $((want + 1)); $(sort "$tmp/shim.log" | uniq -c | tr -s ' \n' ' ')"; fi
+# Under a bash with no clock the time is `date`'s, and a `date` that fails
+# leaves the field empty and the row written: the hook never ends a call.
+if /bin/bash -c '[ "${BASH_VERSINFO[0]}" -lt 4 ]' 2>/dev/null; then
+  mkdir -p "$tmp/nodate-bin"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nodate-bin/date"; chmod +x "$tmp/nodate-bin/date"
+  log="$(fresh nd)"
+  ( cd "$tmp/nd" && env -u ORRERY_CALL_LOG CLAUDE_PROJECT_DIR="$tmp/nd" PATH="$tmp/nodate-bin:$PATH" /bin/bash "$hook" <<<"$bash_payload" >/dev/null 2>&1 ); rc=$?
+  eq_v "a date that fails still leaves the row, its time empty" "0 7 1" "$rc $(awk -F'\t' '{ print NF, ($1 == "") }' "$log" 2>/dev/null)"
+fi
+
+kit_done

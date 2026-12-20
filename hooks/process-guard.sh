@@ -107,11 +107,29 @@
 # is a gap. Closing an issue is the person's act again, and the workflow no
 # longer rewrites a state a person sets.
 #
+# ## Without a program per check
+#
+# Every Bash call a session makes runs this, so it decides with the shell's own
+# tests and starts a program only to read its input (cat, one jq), to read the
+# settings (one git, one jq, shared with the mode), to drop heredoc bodies and
+# read the quoting (awk, one or two), and for the git a gated act reads. Each
+# grep it used to run is now a word looked for in the text — a line without
+# it cannot match — and the shell's own regular expression on the lines that
+# hold it, which is grep's, spelled with the platform's word boundary. Past 32
+# such lines, or where the shell cannot spell a word boundary, grep reads the
+# text again, the command that did before: the shell compiles a pattern anew
+# for every line, and on thousands of lines that is seconds where grep takes
+# milliseconds.
+#
 # Exit contract: prints a permissionDecision JSON and exits 0 to deny; prints
 # nothing and exits 0 to pass through.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd -P)"
+# Where this file is, as `cd "$(dirname "$0")" && pwd -P` said, without the
+# program: the refusals name paths beside it.
+here="${0%/*}"
+case "$0" in */*) [ -n "$here" ] || here=/ ;; *) here=. ;; esac
+here="$(cd "$here" && pwd -P)"
 # shellcheck source=hooks/orrery-config.sh
 . "$here/orrery-config.sh"
 
@@ -141,14 +159,40 @@ if [ "${1:-}" = --audited ]; then
   checking="${2:-}"; [ -n "$checking" ] || { echo "usage: process-guard.sh --audited <branch>" >&2; exit 2; }
   input='{}'
 else input="$(cat)"; fi
-cmd="$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null || true)"
+# One jq reads the four fields a call carries — the command, the tree it runs
+# in, an edit tool's path and the session — each as `jq -r '<field> // empty'`
+# printed it into `$(…)`, trailing newlines dropped. A payload that is not one
+# JSON object whose fields are strings, absent, null or false, which `-r`
+# prints otherwise or once per document, is read a field at a time, as it
+# always was. `parsed` says which.
+parsed=""
+if fields="$(jq -n -r '
+    def one(f): [f] | if length == 0 then "" elif length == 1 and (.[0] | type) == "string" and (.[0] | index("\u0000") | not) then .[0] else error("odd") end
+      | if endswith("\n") then explode | . as $e
+          | ((first(range(length - 1; -1; -1) | select($e[.] != 10))) // -1) as $i | $e[0:$i + 1] | implode else . end | @sh;
+    [inputs] | if length == 1 then .[0] else error("odd") end
+    | "cmd=" + one(.tool_input.command // empty) + "\ndir=" + one(.cwd // empty)
+      + "\ntarget=" + one(.tool_input.file_path // .tool_input.notebook_path // empty)
+      + "\nsession=" + one(.session_id // "nosession") + "\nparsed=1"' <<<"$input" 2>/dev/null)"; then
+  eval "$fields"
+else
+  cmd="$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null || true)"
+  dir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
+  target="$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input" 2>/dev/null || true)"
+fi
 # The tree the command runs in, from the harness; the launch directory when the
 # payload has none; with `--audited`, where it is run. Where the waiver is written.
-dir="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null || true)"
 [ -n "$dir" ] && [ -d "$dir" ] || dir="${CLAUDE_PROJECT_DIR:-.}"
 [ -z "$checking" ] || dir="$PWD"
-# Not strict here: pass it through, see orrery_guards_strict.
-[ -n "$checking" ] || orrery_guards_strict "$dir" || exit 0
+# Not strict here: pass it through, see orrery_guards_strict. Where the mode is
+# read from the files, the one git and jq that read it read the settings the
+# gates ask for too (orrery_at); under ORRERY_GUARDS they are read once a gate
+# needs them, by `load`.
+load() { orrery_at "$dir"; }
+if [ -z "$checking" ]; then
+  case "${ORRERY_GUARDS:-}" in strict|off) ;; *) load ;; esac
+  orrery_guards_strict "$dir" || exit 0
+fi
 
 # `gh pr create`, however it is spaced or flagged, but only where a command can
 # actually start. An unanchored match would refuse `echo "gh pr create"` and a
@@ -285,7 +329,7 @@ txt="${reads[0]}"; [ "${#reads[@]}" = 1 ] || txt="$txt$nl$view"
 # gate no longer looks a session up: a verdict counts whichever session wrote it.
 fingerprint() {
   local s fp=""
-  s="$(jq -r '.session_id // "nosession"' <<<"$input" 2>/dev/null || true)"
+  if [ -n "$parsed" ]; then s="$session"; else s="$(jq -r '.session_id // "nosession"' <<<"$input" 2>/dev/null || true)"; fi
   if command -v shasum >/dev/null 2>&1; then
     fp="$(printf '%s' "$s" | shasum -a 256 2>/dev/null | cut -c1-8 || true)"
   elif command -v sha256sum >/dev/null 2>&1; then
@@ -359,18 +403,115 @@ out on the strength of having tried."
 }
 waived=""; gated=" "
 
+# --- the matchers ----------------------------------------------------------
+# A matcher `x` is grep's pattern `G_x`, the words `K_x` and `K2_x` one of which
+# every line it matches holds (a glob), and, built once one is needed, `R_x`,
+# the pattern as the shell spells it, and `C_x`, that spelling with `^` taken
+# out, for a search that goes on where a match ended. grep reads `\b` before a
+# letter as a word's start and after one as a word's end, and the shell's
+# regular expressions are the platform's: glibc spells a boundary `\b`, macOS
+# `[[:<:]]` and `[[:>:]]`. Where it can spell neither, `lim` is -1, and every
+# matcher is grep's.
+lim=-1 rxd=""
+rxs() { # $1 = the variable to set, $2 = a grep pattern: the shell's spelling of it
+  local s="$2" o=""
+  while :; do
+    case "$s" in *'\b'*) ;; *) break ;; esac
+    o="$o${s%%'\b'*}"; s="${s#*'\b'}"
+    case "$s" in [abcdefghijklmnopqrstuvwxyz]*) o="$o$b0" ;; *) o="$o$b1" ;; esac
+  done
+  printf -v "$1" '%s' "$o$s"
+}
+need_rx() { # $1 = the matcher whose spellings to build
+  local w x y
+  if [ -z "$rxd" ]; then
+    rxd=1 lim=-1
+    for w in '\b \b' '[[:<:]] [[:>:]]' '\< \>'; do
+      b0="${w% *}" b1="${w#* }" x="a${w#* }" y="${w% *}b"
+      if [[ 'a b' =~ $x ]] && [[ 'a b' =~ $y ]] && ! [[ ab =~ $x ]] && ! [[ ab =~ $y ]]; then lim=32; break; fi
+    done
+  fi
+  [ "$lim" -ge 0 ] || return 0
+  eval "x=\${R_$1+x} y=\$G_$1"
+  [ -z "$x" ] || return 0
+  # Unquoted: bash 3.2 keeps the quotes of a quoted replacement in it.
+  rxs "R_$1" "$y"
+  # Only the counted matchers search on from a match's end.
+  case "$1" in pr|push|hd) y="${y//$bol/$nobol}"; rxs "C_$1" "$y" ;; esac
+}
+# Sets $ml to the first line of $2 that matcher $1 matches, as `grep -m1 -E`
+# would print it, or nothing; or sets $slow where grep is to read the text: past
+# `lim` lines holding the matcher's words. A line equal to an earlier one
+# matches as it did, so the first match is the first line of its content.
+first_line() {
+  local g r k k2 l m=0 IFS=$'\n'
+  local -a ls
+  eval "k=\$K_$1 k2=\$K2_$1"
+  ml="" slow=""
+  [[ $2 == $k || $2 == $k2 ]] || return 0
+  need_rx "$1"; eval "r=\${R_$1-}"
+  set -f; ls=($2); set +f
+  for l in ${ls[@]+"${ls[@]}"}; do
+    [[ $l == $k || $l == $k2 ]] || continue
+    m=$((m + 1)); [ "$m" -le "$lim" ] || { slow=1; return 0; }
+    if [[ $l =~ $r ]]; then ml="$l"; return 0; fi
+  done
+}
+# Whether a line of $2 matches matcher $1, as `grep -qE` said.
+matches() {
+  local g
+  first_line "$1" "$2"
+  [ -n "$slow" ] || { [ -n "$ml" ]; return; }
+  eval "g=\$G_$1"; grep -qE "$g" <<<"$2"
+}
+# Sets $cnt to how many matches `grep -oE` prints for matcher $1 in $2, any past
+# the second not counted: on every line, each search from where the last match
+# ended, where `^` no longer holds. Past `lim` lines, grep counts them all.
+count2() {
+  local g r c k k2 l m=0 re IFS=$'\n'
+  local -a ls
+  eval "k=\$K_$1 k2=\$K2_$1"
+  cnt=0
+  [[ $2 == $k || $2 == $k2 ]] || return 0
+  need_rx "$1"; eval "r=\${R_$1-} c=\${C_$1-} g=\$G_$1"
+  set -f; ls=($2); set +f
+  for l in ${ls[@]+"${ls[@]}"}; do
+    [[ $l == $k || $l == $k2 ]] || continue
+    m=$((m + 1)); [ "$m" -le "$lim" ] || { cnt="$(grep -oE "$g" <<<"$2" | wc -l || true)"; return 0; }
+    # The pattern, and what follows its match: the shell names no position, so
+    # the line's rest is the last group. A POSIX match is the leftmost and then
+    # the longest, and a group gets the longest it can after the groups before it.
+    re="($r)(.*)\$"
+    while [[ $l =~ $re ]]; do
+      cnt=$((cnt + 1)); [ "$cnt" -lt 2 ] || return 0
+      l="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"; re="($c)(.*)\$"
+    done
+  done
+}
+# Sets $after to the lines of $1 after its first line equal to $2, as
+# `sed -n 'N+1,$p'` printed them into `$(…)`: trailing newlines dropped.
+after_line() {
+  local nt="$nl$1$nl" pre
+  pre="${nt%%"$nl$2$nl"*}"
+  after="${nt:$((${#pre} + ${#2} + 2))}"
+  after="${after%"${after##*[!$nl]}"}"
+}
+# `^` begins pos below, and the head-flag pattern; a search that goes on from a
+# match's end reads them without it, as grep does.
+bol='(^|' nobol='('
+
 # --- a worktree is made by the harness, never by `git worktree add` ----------
 # The sandbox protects `.claude/` paths in every checkout, so this fails there,
 # and the retry a session reaches for is the same command with the sandbox off —
 # every protection lifted for the whole call. The harness's own ways cover the
 # need, so it is refused either way. `rtk` may have rewritten `git` already.
 gitflags="(-[Cc][[:space:]]+([^[:space:]\"${q}]|\"[^\"]*\"|${q}[^${q}]*${q})+[[:space:]]+|--?[A-Za-z][A-Za-z-]*(=[^[:space:]]*)?[[:space:]]+)*"
-if grep -qE "${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}worktree[[:space:]]+add\\b" <<<"$txt"; then
-  deny "A session does not make worktrees with git worktree add: in the sandbox it
+G_wt="${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}worktree[[:space:]]+add\\b" K_wt='*worktree*' K2_wt='*worktree*'
+wt_msg="A session does not make worktrees with git worktree add: in the sandbox it
 fails on protected .claude/ paths, and outside it nothing is protected. Use
 EnterWorktree for this session, or isolation: \"worktree\" on an Agent. If
 neither fits, ask the person to run it in their terminal."
-fi
+if matches wt "$txt"; then deny "$wt_msg"; fi
 
 # --- the settings, and the records the gates read, are not a session's -------
 # `.orrery/config.json` and this machine's `.orrery/local/config.json`: either
@@ -411,12 +552,16 @@ fi
 # The shell. A redirect (`>`, `>>`, `>|`), `tee` (up to a `<`, which feeds it
 # instead), `sed`/`perl` in place, either file anywhere in `mv`, `rm`, `ln`,
 # `link` or `cp -l` — a link to it is a second name to write it by — or as the
-# last argument of `cp`, `install` or `truncate`. Reads pass, and so does the
-# file as a copy's source. The path is matched without regard to case on both
-# sides — on macOS `.Orrery/Config.json` is the same file — and the flags are
-# not: for `sed` any `i` or `I` in a flag group is in place (BSD's `-I` is,
-# and `-ie` is `-i` with the backup suffix `e`; sed has no other flag of either
-# letter), while for `perl` the `i` must end the group, so `perl -Mstrict` and
+# last argument of `cp`, `install` or `truncate`. A change of mode, owner, flags
+# or ACL anywhere in `chmod`, `chown`, `chgrp`, `chflags`, `setfacl`, or
+# `xattr -w`/`-c`, on the `.orrery` folder, its settings file, and
+# `.orrery/local` with what it holds outside onboard's draft directories: who
+# may read the settings is as much the owner's as what they say. Reads pass,
+# and so does the file as a copy's source. The path is matched without regard
+# to case on both sides — on macOS `.Orrery/Config.json` is the same file — and
+# the flags are not: for `sed` any `i` or `I` in a flag group is in place (BSD's
+# `-I` is, and `-ie` is `-i` with the backup suffix `e`; sed has no other flag
+# of either letter), while for `perl` the `i` must end the group, so `perl -Mstrict` and
 # `perl -I lib` are reads. The shell side is not anchored on the left, so it
 # also refuses `x.orrery/config.json`, which the edit side passes; erring that
 # way costs a false refusal, not a write. Deleting `.orrery` or
@@ -435,22 +580,66 @@ words is recorded with: hooks/waiver.sh \"<act>\" \"<reason>\" stated — and if
 that fails with Operation not permitted, quote the skip to the owner instead.
 call-log.sh --purge and permissions-check.sh --reconcile are the owner's to run.
 A test fixture is written from a test script, not from the command line."
-# The names, each letter in either case: on the shell side the flags around them
-# must keep their case, so the path cannot be matched with `grep -i`.
-lit() { awk '{ o = ""; for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); u = toupper(c); o = o (c != u ? "[" c u "]" : c) } printf "%s", o }' <<<"$1"; }
+# The edit tools' path: only one naming `orrery` or `config.json`, either case of
+# a letter in ASCII, can match; one outside ASCII is left to grep, whose case
+# folding there is the platform's.
+named() {
+  case "$1" in *[oO][rR][rR][eE][rR][yY]*|*[cC][oO][nN][fF][iI][gG].[jJ][sS][oO][nN]*) return 0 ;; esac
+  local LC_ALL=C
+  case "$1" in *[$'\200'-$'\377']*) return 0 ;; esac
+  return 1
+}
+if [ -n "$target" ] && named "$target" && grep -qiE "(^|/)\\.orrery/+(local/+)?config\\.json(/.*)?\$|(^|/)\\.\\.?/(.*/)?config\\.json\$|(^|/)\\.orrery/+(deny-declined\\.json|local/+([^/]+|(sessions|doctor|work)/.*|onboard/+[^/]+))/*\$|(^|/)\\.orrery/(.*/)?\\.\\.?(/|\$)|(^|/)\\.claude/+orrery-deny\\.json/*\$|(^|/)\\.\\.?/(.*/)?orrery-deny\\.json\$" <<<"$target"; then deny "$settings_msg"; fi
+G_cl="${pos}([a-z]*sh[[:space:]]+|(\\.|source)[[:space:]]+)?[^;&|[:space:]]*call-log\\.sh([\"${q}[:space:];&|)${us}]|\$)" K_cl='*call-log.sh*' K2_cl='*call-log.sh*'
+if matches cl "$txt"; then deny "$settings_msg"; fi
 # `cfgpath` is the path alone and `cfg` the path with what may end it; the
 # last-argument shape needs the first, since it reads its own ending — with both,
 # `cp f .orrery/config.json; ls` had its `;` eaten by one and `ls` met by the
 # other. A `.`/`..` segment anywhere after `.orrery/` or `.claude/` refuses the
 # rest of the path. A draft directory under `onboard/` stays open, named with its
-# trailing slash; bare, it cannot be told from `install-record.json`.
-cfgpath="($(lit '\.orrery/+')($(lit '(local/+)?config\.json|deny-declined\.json')|$(lit 'local/+')[^/[:space:]\"${q};&|]+|$(lit 'local/+(sessions|doctor|work)/')[^[:space:]\"${q};&|]*)/*|$(lit '\.orrery/+local/+onboard/+')[^/[:space:]\"${q};&|]+|$(lit '\.orrery(/+local)?')/*|$(lit '\.claude/+orrery-deny\.json')/*|$(lit '\.(orrery|claude)/')([^[:space:];&|]*/)?\\.\\.?(/[^[:space:]\"${q};&|]*)?)"
+# trailing slash; bare, it cannot be told from `install-record.json`. Every
+# shape names `.orrery` or `.claude`, so the patterns are built only for a
+# command that does. They were one alternation; a line matches it where it
+# matches one of its shapes, so each shape is a matcher of its own, tried only
+# on a line naming its verb — the shell compiles a pattern for every line it
+# asks, and the whole alternation took longer to compile than a call may cost.
+K_st='*.[oO][rR][rR][eE][rR][yY]*' K2_st='*.[cC][lL][aA][uU][dD][eE]*'
+if [[ $txt == $K_st || $txt == $K2_st ]]; then
+# The names, each letter in either case: on the shell side the flags around them
+# must keep their case, so the path cannot be matched with `grep -i`. Each is
+# written out as `lit` once made it, a bracket of each lowercase letter and its
+# capital: the brackets are ASCII, as awk's toupper read them.
+l1='\.[oO][rR][rR][eE][rR][yY]/+' l3='[lL][oO][cC][aA][lL]/+'
+l2='([lL][oO][cC][aA][lL]/+)?[cC][oO][nN][fF][iI][gG]\.[jJ][sS][oO][nN]|[dD][eE][nN][yY]-[dD][eE][cC][lL][iI][nN][eE][dD]\.[jJ][sS][oO][nN]'
+l4='[lL][oO][cC][aA][lL]/+([sS][eE][sS][sS][iI][oO][nN][sS]|[dD][oO][cC][tT][oO][rR]|[wW][oO][rR][kK])/'
+l5='\.[oO][rR][rR][eE][rR][yY]/+[lL][oO][cC][aA][lL]/+[oO][nN][bB][oO][aA][rR][dD]/+' l6='\.[oO][rR][rR][eE][rR][yY](/+[lL][oO][cC][aA][lL])?'
+l7='\.[cC][lL][aA][uU][dD][eE]/+[oO][rR][rR][eE][rR][yY]-[dD][eE][nN][yY]\.[jJ][sS][oO][nN]' l8='\.([oO][rR][rR][eE][rR][yY]|[cC][lL][aA][uU][dD][eE])/'
+cfgpath="(${l1}(${l2}|${l3}[^/[:space:]\"${q};&|]+|${l4}[^[:space:]\"${q};&|]*)/*|${l5}[^/[:space:]\"${q};&|]+|${l6}/*|${l7}/*|${l8}([^[:space:];&|]*/)?\\.\\.?(/[^[:space:]\"${q};&|]*)?)"
 cfg="${cfgpath}([\"${q}[:space:];&|)${us}]|\$)"
-target="$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input" 2>/dev/null || true)"
-if grep -qiE "(^|/)\\.orrery/+(local/+)?config\\.json(/.*)?\$|(^|/)\\.\\.?/(.*/)?config\\.json\$|(^|/)\\.orrery/+(deny-declined\\.json|local/+([^/]+|(sessions|doctor|work)/.*|onboard/+[^/]+))/*\$|(^|/)\\.orrery/(.*/)?\\.\\.?(/|\$)|(^|/)\\.claude/+orrery-deny\\.json/*\$|(^|/)\\.\\.?/(.*/)?orrery-deny\\.json\$" <<<"$target"; then deny "$settings_msg"; fi
-if grep -qE "${pos}([a-z]*sh[[:space:]]+|(\\.|source)[[:space:]]+)?[^;&|[:space:]]*call-log\\.sh([\"${q}[:space:];&|)${us}]|\$)" <<<"$txt"; then deny "$settings_msg"; fi
-if grep -qE ">[>|]?[[:space:]]*[\"${q}]?[^[:space:];&|]*${cfg}|${pos}tee\\b[^;&|<]*${cfg}|${pos}sed\\b[^;&|]*[[:space:]](-[A-Za-z]*[iI]|--in-place)[^;&|]*${cfg}|${pos}perl\\b[^;&|]*[[:space:]](-[A-Za-z]*i([^A-Za-z]|$)|--in-place)[^;&|]*${cfg}|${pos}(mv|rm|ln|link)\\b[^;&|]*${cfg}|${pos}cp\\b[^;&|]*[[:space:]](-[A-Za-z]*l|--link)[^;&|]*${cfg}|${pos}(cp|install|truncate)\\b[^;&|]*${cfgpath}[\"${q}]?[[:space:]${us}]*($|[;&|)${us}])" <<<"$txt"; then
-  deny "$settings_msg"
+# A change of mode or owner is refused on less: the `.orrery` folder, its
+# settings file, and in `.orrery/local` exactly what `cfg` refuses there, so a
+# draft directory under `onboard/` stays open; or a `.`/`..` segment after
+# `.orrery/` — not the records beside them, nor anything under `.claude/`.
+l9='[cC][oO][nN][fF][iI][gG]\.[jJ][sS][oO][nN]'
+perm="(${l1}(${l9}|${l3}[^/[:space:]\"${q};&|]+|${l4}[^[:space:]\"${q};&|]*)/*|${l5}[^/[:space:]\"${q};&|]+|${l6}/*|${l1}([^[:space:];&|]*/)?\\.\\.?(/[^[:space:]\"${q};&|]*)?)([\"${q}[:space:];&|)${us}]|\$)"
+G_st1=">[>|]?[[:space:]]*[\"${q}]?[^[:space:];&|]*${cfg}" K_st1='*>*' K2_st1='*>*'
+G_st2="${pos}tee\\b[^;&|<]*${cfg}" K_st2='*tee*' K2_st2='*tee*'
+G_st3="${pos}sed\\b[^;&|]*[[:space:]](-[A-Za-z]*[iI]|--in-place)[^;&|]*${cfg}" K_st3='*sed*' K2_st3='*sed*'
+G_st4="${pos}perl\\b[^;&|]*[[:space:]](-[A-Za-z]*i([^A-Za-z]|$)|--in-place)[^;&|]*${cfg}" K_st4='*perl*' K2_st4='*perl*'
+G_st5="${pos}(mv|rm|ln|link)\\b[^;&|]*${cfg}" K_st5='*[mrl][vmn]*' K2_st5='*link*'
+G_st6="${pos}cp\\b[^;&|]*[[:space:]](-[A-Za-z]*l|--link)[^;&|]*${cfg}" K_st6='*cp*' K2_st6='*cp*'
+G_st7="${pos}(cp|install|truncate)\\b[^;&|]*${cfgpath}[\"${q}]?[[:space:]${us}]*($|[;&|)${us}])" K_st7='*[ci][pn]*' K2_st7='*truncate*'
+G_st8="${pos}(chmod|chown|chgrp|chflags|setfacl)\\b[^;&|]*${perm}" K_st8='*ch*' K2_st8='*setfacl*'
+G_st9="${pos}xattr\\b[^;&|]*[[:space:]]-[A-Za-z]*[wc][^;&|]*${perm}" K_st9='*xattr*' K2_st9='*xattr*'
+if matches st1 "$txt"; then deny "$settings_msg"; fi
+if matches st2 "$txt"; then deny "$settings_msg"; fi
+if matches st3 "$txt"; then deny "$settings_msg"; fi
+if matches st4 "$txt"; then deny "$settings_msg"; fi
+if matches st5 "$txt"; then deny "$settings_msg"; fi
+if matches st6 "$txt"; then deny "$settings_msg"; fi
+if matches st7 "$txt"; then deny "$settings_msg"; fi
+if matches st8 "$txt"; then deny "$settings_msg"; fi
+if matches st9 "$txt"; then deny "$settings_msg"; fi
 fi
 
 # --- a pull request is opened only on a passing audit ----------------------
@@ -520,10 +709,18 @@ change_id() { git -C "$top" diff --no-color --no-ext-diff --no-textconv --no-ren
   | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1; }
 # The paths of that change, renames as both paths — what `545-audit-by-risk` tiers.
 branch_paths() { git -C "$top" diff --name-only --no-renames "$base...$1" -- . "${unrec[@]}" 2>/dev/null; }
+# Asked twice for one record when it is missing, and the second asking finds the
+# exclude line as the first left it, so the first answer is kept, per record.
+kept=""
 kept_local() {
-  orrery_records_committed "$top" || return 0
-  orrery_records_ignore "$top"
-  git -C "$top" check-ignore -q "$rec" 2>/dev/null
+  case "$kept" in *"$nl$rec=0$nl"*) return 0 ;; *"$nl$rec=1$nl"*) return 1 ;; esac
+  local r=0
+  if orrery_records_committed "$top"; then
+    orrery_records_ignore "$top"
+    git -C "$top" check-ignore -q "$rec" 2>/dev/null || r=1
+  fi
+  kept="${kept:-$nl}$rec=$r$nl"
+  return "$r"
 }
 no_record() { # $1 = the act, $2 = where the record had to be
   # An ignoring project passes on the file alone, so it is told to write, not commit.
@@ -636,24 +833,35 @@ fi
 # With a GitHub tracker the gated act is the pull request; without one, the
 # first push of a branch, below. One gated act per mode, never two on one state.
 pr="gh[[:space:]]+${ghflags}pr[[:space:]]+create\\b"
+G_pr="${pos}${pr}" K_pr='*create*' K2_pr='*create*'
+# The head-flag count below, a matcher of its own: `--head` or a capital H.
+G_hd="(^|[^A-Za-z0-9_-])[\"']*(--head([^A-Za-z0-9_-]|\$)|-[a-z]*H)" K_hd='*H*' K2_hd='*--head*'
 # Once per reading, `t`: the count, the line index and the head reader each
 # read one text, and the same act in both would count twice. A deny from either
 # reading ends the call; an act both find is gated once, by its branch. Not
 # indented, so its lines read as they did before there were two readings.
+# `prmatch` is grep's first match, `at` its byte offset, read only for a waiver
+# whose reason the view cut (`waive`), and `line` the line it is on.
 for t in "${reads[@]}"; do
-prmatch="$(grep -obE "${pos}${pr}" <<<"$t" | head -1 || true)"; at="${prmatch%%:*}"; prmatch="${prmatch#*:}"
-if [ -n "$prmatch" ] && [ "$(orrery_tracker "$dir")" = github ]; then
+first_line pr "$t"; prmatch="" at=""
+if [ -n "$slow" ]; then prmatch="$(grep -obE "$G_pr" <<<"$t" | head -1 || true)"; at="${prmatch%%:*}"; prmatch="${prmatch#*:}"
+elif [ -n "$ml" ] && [[ $ml =~ $R_pr ]]; then prmatch="${BASH_REMATCH[0]}"; fi
+if [ -n "$prmatch" ] && load && [ "$(orrery_tracker "$dir")" = github ]; then
   top="$(orrery_toplevel "$dir")"; read_log
   # One gated act per call. The gate does not model the shell, so a call that
   # opens two pull requests — two pods' at once, say — is refused, and each is
   # opened by a command of its own, gated on its own branch.
-  if [ "$(grep -oE "${pos}${pr}" <<<"$t" | wc -l)" -gt 1 ]; then
+  count2 pr "$t"
+  if [ "$cnt" -gt 1 ]; then
     deny "This command opens more than one pull request. Open one pull request per command, so each is gated on the branch it opens."
   fi
   # A waiver passes both halves, and is noted before anything else — with the
   # call log switched off, the auditor half below never runs, and a waiver
   # noted only there would pass unrecorded.
-  if grep -q 'ORRERY_WAIVE=' <<<"$prmatch"; then waive "$prmatch" "gh pr create" "$at"; continue; fi
+  if [[ $prmatch == *ORRERY_WAIVE=* ]]; then
+    [ -n "$slow" ] || case "$prmatch" in *"$us"*) at="$(grep -obE "$G_pr" <<<"$t" | head -1 || true)"; at="${at%%:*}" ;; esac
+    waive "$prmatch" "gh pr create" "$at"; continue
+  fi
   # Which branch it opens is named, never inferred: `--head <branch>` or
   # `--head=<branch>` as the create's first argument — only spaces, tabs or a
   # backslash-newline before it — a plain name, an `owner:` prefix dropped, then
@@ -663,13 +871,19 @@ if [ -n "$prmatch" ] && [ "$(orrery_tracker "$dir")" = github ]; then
   # the one the shell hands gh; and a call too long to read.
   unread="The gate cannot tell which branch this pull request opens. The call spells a head flag more than once, or is too long to read. Name the branch once, as gh pr create --head <branch> …, or open the pull request in a call of its own. Text that mentions a head flag (--head, -H) goes in the body, through --body-file or a heredoc. A title that mentions one is reworded, or given through a heredoc, whose lines the gate does not read: --title \"\$(cat <<'EOF', the title on the next line, then EOF and )\" on lines of their own."
   [ "${#t}" -le 65536 ] || deny "$unread"
-  n="$(grep -nE "${pos}${pr}" <<<"$t" | head -1 | cut -d: -f1)"; line="$(sed -n "${n}p" <<<"$t")"
-  grep -qE "${pos}${pr}" <<<"${line%%"$prmatch"*}$prmatch" || deny "$unread"
-  rest="${line#*"$prmatch"}"$'\n'"$(sed -n "$((n + 1)),\$p" <<<"$t")"
+  if [ -n "$slow" ]; then
+    n="$(grep -nE "$G_pr" <<<"$t" | head -1 | cut -d: -f1)"; line="$(sed -n "${n}p" <<<"$t")"
+    grep -qE "$G_pr" <<<"${line%%"$prmatch"*}$prmatch" || deny "$unread"
+    after="$(sed -n "$((n + 1)),\$p" <<<"$t")"
+  else
+    line="$ml"; after_line "$t" "$line"
+    [[ "${line%%"$prmatch"*}$prmatch" =~ $R_pr ]] || deny "$unread"
+  fi
+  rest="${line#*"$prmatch"}"$'\n'"$after"
   named=$'^([ \t]|\\\\\n)*--head([ \t]+|=)([A-Za-z0-9._/-]+:)?([A-Za-z0-9._/-]+)([ \t\n]|$)'
   [[ "$rest" =~ $named ]] || deny "Open the pull request as gh pr create --head <branch> …, with --head first: the gate keys a pull request to the branch it names, never to the tree's, which a command can change before it runs. The branch is a plain name, outside quotes, with nothing glued to it."
   head="${BASH_REMATCH[4]}"
-  [ "$(grep -oE "(^|[^A-Za-z0-9_-])[\"']*(--head([^A-Za-z0-9_-]|\$)|-[a-z]*H)" <<<"$t" | wc -l)" -eq 1 ] || deny "$unread"
+  count2 hd "$t"; [ "$cnt" -eq 1 ] || deny "$unread"
   case "$gated" in *" $head "*) continue ;; esac; gated="$gated$head "
   cur="$(git -C "$top" symbolic-ref -q --short HEAD 2>/dev/null || true)"
   ref="refs/heads/$head"
@@ -757,25 +971,55 @@ first_push() {
 # backslash-newline after it continues them, joined as the shell joins it. Once
 # per reading, as for a pull request; a branch both readings send is gated once.
 push="${pos}(rtk[[:space:]]+)?git[[:space:]]+${gitflags}push\\b"
+G_push="$push" K_push='*push*' K2_push='*push*'
+# The push's line, and the lines a backslash ending one continues, joined as
+# `${…//\⏎/}` joined them: a line ending in a backslash, unless it is the last,
+# loses it and runs on into the next. Sets $pj, or $slow past `lim` such lines.
+join_push() { # $1 = the text, $2 = the push's line
+  local cur="$2" rest more m=0
+  pj=""
+  case "$cur" in *\\) ;; *) pj="$cur"; return 0 ;; esac
+  after_line "$1" "$2"; rest="$after"; more=""; [ -z "$rest" ] || more=1
+  while :; do
+    case "$cur" in *\\) [ -n "$more" ] || break ;; *) break ;; esac
+    m=$((m + 1)); [ "$m" -le "$lim" ] || { slow=1; return 0; }
+    pj="$pj${cur%\\}"
+    case "$rest" in *"$nl"*) cur="${rest%%"$nl"*}"; rest="${rest#*"$nl"}" ;; *) cur="$rest"; rest=""; more="" ;; esac
+  done
+  pj="$pj$cur"
+}
 for t in "${reads[@]}"; do
-pn="$(grep -nE "$push" <<<"$t" | head -1 | cut -d: -f1 || true)"; pushmatch=""
+first_line push "$t"; pushmatch=""
+[ -z "$ml" ] || join_push "$t" "$ml"
+if [ -n "$slow" ]; then
+pn="$(grep -nE "$push" <<<"$t" | head -1 | cut -d: -f1 || true)"
 [ -z "$pn" ] || pushmatch="$(sed -n "$pn,\$p" <<<"$t")"
 bsnl=$'\\\n'; pushmatch="${pushmatch//"$bsnl"/}"
-[ -z "$pushmatch" ] || pushmatch="$(grep -oE "${push}[^;|]*" <<<"${pushmatch%%$'\n'*}" | head -1 || true)"; pushmatch="${pushmatch%%&&*}"
-if [ -n "$pushmatch" ] && [ "$(orrery_tracker "$dir")" = none ] \
+[ -z "$pushmatch" ] || pushmatch="$(grep -oE "${push}[^;|]*" <<<"${pushmatch%%$'\n'*}" | head -1 || true)"
+else
+  re="${R_push-}[^;|]*"
+  [ -z "$ml" ] || ! [[ $pj =~ $re ]] || pushmatch="${BASH_REMATCH[0]}"
+fi
+pushmatch="${pushmatch%%&&*}"
+if [ -n "$pushmatch" ] && load && [ "$(orrery_tracker "$dir")" = none ] \
    && top="$(orrery_toplevel "$dir")" && [ -n "$top" ]; then
   read_log
   # One push per call, as one pull request: a second is refused, not walked.
-  if [ "$(grep -oE "$push" <<<"$t" | wc -l)" -gt 1 ]; then
+  count2 push "$t"
+  if [ "$cnt" -gt 1 ]; then
     deny "This command runs more than one git push. Push one command per call, so each branch is gated on its own."
   fi
   # The words after the matched head: `push` can also sit in `-c push.default=…`
   # or in a `-C` path before it.
-  head="$(grep -oE "$push" <<<"$pushmatch" | head -1 || true)"
+  if [ "$lim" -ge 0 ]; then head=""; ! [[ $pushmatch =~ $R_push ]] || head="${BASH_REMATCH[0]}"
+  else head="$(grep -oE "$push" <<<"$pushmatch" | head -1 || true)"; fi
   sent="$(first_push "${pushmatch#"$head"}" || true)"
   if [ -n "$sent" ]; then
-    if grep -q 'ORRERY_WAIVE=' <<<"$pushmatch"; then waive "$pushmatch" "git push" "$(grep -obE "$push" <<<"$t" | head -1 | cut -d: -f1)"; continue; fi
-    if grep -qx '?' <<<"$sent"; then
+    if [[ $pushmatch == *ORRERY_WAIVE=* ]]; then
+      at=""; case "$pushmatch" in *"$us"*) at="$(grep -obE "$push" <<<"$t" | head -1 | cut -d: -f1)" ;; esac
+      waive "$pushmatch" "git push" "$at"; continue
+    fi
+    if [[ $nl$sent$nl == *"$nl?$nl"* ]]; then
       deny "This push names a branch the gate cannot read, or one that does not exist here. Name the branch: git push -u <remote> <branch>, one plain name that exists before the push, outside quotes and with nothing glued to it — never HEAD, and never no branch at all, which the gate cannot key. A tag goes as refs/tags/<tag>."
     fi
     cur="$(git -C "$top" symbolic-ref --short -q HEAD || true)"

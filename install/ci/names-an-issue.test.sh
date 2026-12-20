@@ -14,10 +14,8 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 check="$here/names-an-issue.sh"
 
-pass=0 fail=0
-fail_names=()
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); fail_names+=("$1"); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
+# The kit: assertions that print only what fails, and one count line.
+. "$here/../../tests/lib/kit.sh"
 
 accepts() { # $1 = name, $2 = title, $3 = body
   if "$check" "$2" "$3" >/dev/null 2>&1; then ok "$1"; else bad "$1" "expected exit 0"; fi
@@ -33,8 +31,6 @@ refuses() { # $1 = name, $2 = title, $3 = body
 # come to name anything. The gate under test matches `#[0-9]+`, so digit count
 # changes none of what these cases prove. Do not "tidy" them back to small
 # numbers: the release door refuses the whole tree over one of them.
-
-printf 'install/ci/names-an-issue.sh\n\n'
 
 accepts "Closes #N in the body"            "fix(x): a thing"      "Closes #99230"
 accepts "a bare reference in the body"     "fix(x): a thing"      "Part of #99054, not finishing it"
@@ -67,8 +63,4 @@ long="Closes #99002
 $(head -c 70000 /dev/zero | tr '\0' 'x')"
 accepts "a body longer than a pipe holds that names its issue passes" "fix" "$long"
 
-printf '\n%s cases, %s failing\n' "$((pass + fail))" "$fail"
-if [ "$fail" -gt 0 ]; then
-  printf 'failed: %s\n' "${fail_names[*]}"
-  exit 1
-fi
+kit_done

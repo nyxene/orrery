@@ -19,7 +19,8 @@ will be credited in the release notes.
 ## Gates
 
 - [ ] `.githooks/pre-commit` — every gate; it is the list
-- [ ] `./hooks/bash-guard.test.sh --mutate` — only if `hooks/bash-guard.sh`, `hooks/cases.tsv`, `hooks/bash-guard.test.sh` or `hooks/guard-test-lib.sh` changed
+- [ ] `./hooks/bash-guard.test.sh --mutate` — only if `hooks/bash-guard.sh`, `hooks/cases.tsv`, `hooks/bash-guard.test.sh`, `hooks/guard-test-lib.sh`, `hooks/orrery-config.sh` or `tests/lib/kit.sh` changed
+- [ ] `./hooks/process-guard.test.sh --mutate` — only if `hooks/process-guard.sh`, `hooks/process-cases.tsv`, `hooks/process-guard.test.sh`, `hooks/guard-test-lib.sh`, `hooks/orrery-config.sh`, `hooks/waiver.sh` or `tests/lib/kit.sh` changed
 
 ## Checks
 

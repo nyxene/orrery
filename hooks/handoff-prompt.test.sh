@@ -22,18 +22,13 @@ export ORRERY_GUARDS=strict
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/handoff-prompt.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
-
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/handoff-prompt-test.XXXXXX")"
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
+tmp="$KIT_TMP"
 state="$tmp/state"; mkdir -p "$state"
 fakebin="$tmp/nojq"; mkdir -p "$fakebin"
 for c in cat bash; do ln -s "$(command -v "$c")" "$fakebin/$c"; done
-trap 'rm -rf "$tmp"' EXIT
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-proj="$tmp/proj"; mkdir -p "$proj"; git -C "$proj" init -q -b main
-git -C "$proj" config user.email t@example.invalid; git -C "$proj" config user.name t
+proj="$tmp/proj"; kit_repo "$proj"
 
 run() { # $1 = payload JSON
   ( cd "$proj" && TMPDIR="$state" CLAUDE_PROJECT_DIR="$proj" bash "$hook" <<<"$1" 2>/dev/null )
@@ -134,5 +129,4 @@ else
       "$(ls -R "$proj/.orrery" 2>/dev/null)"
 fi
 
-printf '\n%s cases, %s passing, %s failing\n' "$((pass + fail))" "$pass" "$fail"
-[ "$fail" -eq 0 ]
+kit_done

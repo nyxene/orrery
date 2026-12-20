@@ -10,16 +10,11 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 t="$here/tracker.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$2], got [$3]"; fi; }
 has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1" "[$2] not in [$3]" ;; esac; }
-
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/tracker-test.XXXXXX")" || exit 1
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
+tmp="$KIT_TMP"
 TAB=$'\t' today="$(date +%Y-%m-%d)"
 # Fixture dates are made with `date`, never written: this file ships, and a
 # literal date in shipped content is residue to tools/sanitize-scan.sh. Issue
@@ -44,7 +39,7 @@ chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
 log() { cat "$GH_DIR/log" 2>/dev/null; }
 
-repo() { mkdir -p "$1/.orrery"; git -C "$1" init -q -b main; git -C "$1" config user.email t@example.invalid; git -C "$1" config user.name t; printf '%s' "$2" > "$1/.orrery/config.json"; }
+repo() { kit_repo "$1"; mkdir -p "$1/.orrery"; printf '%s' "$2" > "$1/.orrery/config.json"; }
 run() { # <dir> <args…> — tracker.sh from <dir>; sets out, err, rc
   local d="$1"; shift; : > "$GH_DIR/log"
   out="$(cd "$d" && "$t" "$@" 2>"$tmp/err")"; rc=$?; err="$(cat "$tmp/err")"
@@ -136,7 +131,7 @@ has "22b --search is passed to gh" "|--search|is:open jq|" "$(log)"
 tr ' ' '\n' <<<"$all" | grep -vxF -e flag/triage -e area/hooks > "$GH_DIR/labels"
 run "$g" list --flag triage
 eq "23 a queried label the tracker lacks: exit 1, named, no query made" "1|yes|" \
-  "$rc|$(case "$err" in *flag/triage*) echo yes ;; esac)|$(log | grep '^issue|' || true)"
+  "$rc|$(grep -qF flag/triage <<<"$err" && echo yes)|$(log | grep '^issue|' || true)"
 run "$g" labels
 eq "24 labels prints what is lacking, a declared area's included, exit 1" "1|flag/triage|area/hooks" \
   "$rc|$(paste -sd'|' - <<<"$out")"
@@ -178,7 +173,7 @@ run "$g" -C "$n" labels
 eq "36 and the other way: a none tree from a github one" "3" "$rc"
 
 # --- end to end: no config, and a gh that is not there (127, every call logged) ---
-e="$tmp/bare"; mkdir -p "$e" "$tmp/nogh"; git -C "$e" init -q -b main; P0="$PATH"; PATH="$tmp/nogh:$PATH"
+e="$tmp/bare"; mkdir -p "$tmp/nogh"; kit_repo "$e"; P0="$PATH"; PATH="$tmp/nogh:$PATH"
 printf '#!/bin/sh\necho "$*" >> "%s/nogh/log"; exit 127\n' "$tmp" > "$tmp/nogh/gh"; chmod +x "$tmp/nogh/gh"
 printf 'Left untidy.\n\n## Where it came from\nThe work that left it.\n' > "$tmp/e2e"
 run "$e" file --type chore --title "Tidy the seam" --body-file "$tmp/e2e"; f="$out"
@@ -187,5 +182,4 @@ eq "37 no config, no gh: file, list --origin, closer, and gh never called" \
   ".orrery/work/debt/tidy-the-seam.md|$f${TAB}$today${TAB}Tidy the seam${TAB}origin|delete $f in this change|" \
   "$f|$l|$out|$(cat "$tmp/nogh/log" 2>/dev/null)"
 
-printf '\n%d passed, %d failed\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
+kit_done

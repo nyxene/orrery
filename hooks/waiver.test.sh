@@ -11,25 +11,14 @@ set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 script="$here/waiver.sh"
-
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/waiver-test.XXXXXX")" || exit 1
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
+tmp="$KIT_TMP"
 
 # A new repository; prints the path its waiver log will have.
-fresh() { mkdir -p "$tmp/$1" && git -C "$tmp/$1" init -q -b main
-  git -C "$tmp/$1" config user.email t@example.invalid; git -C "$tmp/$1" config user.name t; printf '%s/.orrery/local/waivers.tsv' "$tmp/$1"; }
+fresh() { kit_repo "$tmp/$1" && printf '%s/.orrery/local/waivers.tsv' "$tmp/$1"; }
 # waiver.sh run from inside the log's repository.
 w() { local r="${1%/.orrery/local/waivers.tsv}"; shift; ( cd "$r" && env -u ORRERY_WAIVER_LOG bash "$script" "$@" ); }
-
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
-assert() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1" "expected: $3"; fi; }
-refute() { if grep -qF -- "$3" <<<"$2"; then bad "$1" "did not expect: $3"; else ok "$1"; fi; }
-
-printf 'hooks/waiver.sh\n\n'
 
 # --- the line ----------------------------------------------------------------
 log="$(fresh one)"
@@ -95,8 +84,7 @@ out="$(w "$none" "act" "why" invented 2>&1)"; rc=$?
 # collected twenty call logs, as deep as six directories. The place is named by
 # git or the write is refused; there is no third behaviour, because a waiver
 # written somewhere nobody will look reads as recorded.
-proj="$tmp/proj"; mkdir -p "$proj/sub"; git -C "$proj" init -q -b main
-git -C "$proj" config user.email t@example.invalid; git -C "$proj" config user.name t
+proj="$tmp/proj"; mkdir -p "$proj/sub"; kit_repo "$proj"
 ( cd "$proj/sub" && env -u ORRERY_WAIVER_LOG bash "$script" "act" "reason" >/dev/null 2>&1 )
 [ -f "$proj/.orrery/local/waivers.tsv" ] && ok "it lands in the main checkout's .orrery/local/" \
   || bad "it lands in the main checkout's .orrery/local/" "not there"
@@ -115,5 +103,4 @@ w "$up" "act" "reason" >/dev/null 2>&1
 assert "the old waivers are carried over on the first write" "$(head -1 "$up" 2>/dev/null)" 'OLD-WAIVER'
 assert "and the old file is left for a rollback" "$(cat "$tmp/up/.claude/orrery-waivers.tsv")" 'OLD-WAIVER'
 
-printf '\n%s cases, %s failing\n' "$((pass + fail))" "$fail"
-[ "$fail" -eq 0 ] || exit 1
+kit_done

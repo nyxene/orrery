@@ -9,6 +9,152 @@ without a bump reaches nobody.
      this file: one release is one file there, and that file is also the body
      of its GitHub release page. -->
 
+## 1.1.0
+
+**Minor.** Before a command that can delete files runs, Orrery now takes a
+snapshot of the working tree, so that what one command destroys can be brought
+back. It is on in every install, refuses nothing and asks nothing, and writes to
+one store under `~/.claude/orrery` — outside your repository. One line in
+`.orrery/config.json` turns it off:
+
+```json
+{ "snapshots": false }
+```
+
+A tool call waits on Orrery's hooks less than half as long as it did. And in a
+project that declares `"guards": "strict"`, behaviour you can observe
+changes in both directions: a plainly written delete in temp space now passes,
+several deletes that slipped through are now refused, and a settings file the
+guards cannot read is read as strict.
+
+### Recovering what a command deleted
+
+- `hooks/snapshot.sh` is an eleventh hook, run before every Bash command. A
+  command that is not delete-shaped starts no program. Before one that is —
+  `rm`, `rmdir`, `unlink`, `shred`, `trash`, `mv`, `clean`, `prune`, `purge`,
+  `-delete`, `--delete`, or `git` with `reset`, `checkout`, `restore`, `switch`
+  or `stash` — it copies the working tree the command runs in into one bare
+  repository for the machine, `~/.claude/orrery/snapshots.git`.
+- A snapshot holds tracked files as they are on disk, and untracked files
+  nothing ignores. It never holds an ignored file or a secret-shaped name:
+  `.env` files, keys, credential files — the names the shipped deny-list
+  refuses to read.
+- `hooks/snapshot.sh list [dir]` shows a tree's snapshots.
+  `hooks/snapshot.sh restore <id> [--to <dir>] [-- <path>...]` writes back the
+  files that are missing. It replaces a file only under `--overwrite`, and only
+  after a snapshot of what it replaces; it never deletes and never writes
+  through a link. A tree removed together with its `.git` comes back byte for
+  byte.
+- It never holds a command up for long. Once a tree has its first snapshot, a
+  delete-shaped command waits about a quarter of a second on a tree of two
+  thousand files; the first snapshot takes seconds. The hook gives up after ten
+  seconds and lets the command run, and says so once in a session.
+- The newest fifty snapshots of a tree are kept. A tree whose directory is gone
+  and whose newest snapshot is over thirty days old is dropped.
+- Not covered, and said so in the README: a delete the command's text hides — a
+  script or a program that deletes — ignored files, and a directory that is not
+  a git repository. It is a net under an honest mistake, not a guard, and it
+  works the same whatever `guards` says.
+
+### Faster hooks
+
+Every decision is the same as before. Old and new were compared, verdict and
+refusal text: the Bash guard on its corpus and on 85,000 commands from real
+sessions, the process guard on its corpus and on 32,000. None differ.
+
+- The Bash guard decides with three programs a call where it started 44 to
+  127: about 30 ms a command on a Mac, where it took 80 to 325.
+- The process guard decides with three to five programs where it started 23 to
+  31: 24 to 29 ms for a call that gates nothing, where it took 83 to 123. The
+  Agent guard reads its input with one program.
+- The call log starts five programs a call where it started fourteen: about
+  58 ms before and after every tool call, where it took 130.
+- The rules loader takes 21 ms before a tool call where it took 32, and 57 on
+  an edit that enters a scope where it took 98.
+- In strict mode, a delete naming thousands of paths is decided in linear time.
+  Eight thousand paths take a second or two; before, the guard ran past its
+  hook's time limit and Claude Code ran the command undecided.
+
+### Guards, in a strict project
+
+What now passes:
+
+- A plainly written delete that stays in temp space — `/tmp`, the per-user temp
+  folder, or a variable the same command proved points there — where only the
+  session scratchpad passed before. "Plainly written" is narrow on purpose:
+  every statement naming a delete starts with its verb and holds only flags and
+  plain paths, about sixty of them at most. Any other command, a longer list
+  among them, is decided by the old rule.
+- The body of a quoted heredoc is data unless a shell reads it. A script written
+  with `cat > file <<'EOF'` is no longer refused for the delete words inside it,
+  and Python handed to `python3 <<'EOF'` is read by its own words — as long as
+  it names no `rm` or `shred` anywhere, even inside a string; code that does is
+  judged as before.
+- Replayed over the delete refusals of three months of real sessions, about
+  half of the false ones are gone, and no command is newly allowed that deletes
+  outside temp space.
+
+What is now refused, and passed before:
+
+- a heredoc piped into a shell, or followed by a delete on the same line
+  (`cat <<EOF | sh`, `cat <<EOF; rm …`);
+- a delete behind a leading redirect (`>/dev/null rm -rf ~/dev`,
+  `>| log rmdir …`), behind `noglob` or `nocorrect`, or behind a capital
+  assignment;
+- a delete behind a wrapper that changes folder — `env -C <dir>`, `--chdir`,
+  `sudo -D`, spaced or glued to the flag;
+- a target beside one in the session scratchpad that the guard took for a
+  duration or a wrapper word and never judged (`rmdir <scratchpad>/x ..`,
+  `rmdir <scratchpad>/x env`);
+- Ruby's `rm_rf`, and `eval` or `sh -c` whose code a substitution builds;
+- a command that makes a link — `ln`, `link`, `cp -s`, `install -l` — gets no
+  temp-space allowance, and links are followed as the kernel follows them;
+- a very long list of words naming a secret in one command — thousands of
+  them — could lose its hit and pass.
+
+Settings:
+
+- Where `.orrery/config.json` exists and cannot be read — no permission to read
+  it, or neither `jq` nor `grep` to read it with — the project is strict. The
+  same holds for this machine's `.orrery/local/config.json` and for a `.orrery`
+  folder that cannot be searched. A file that is absent changes nothing, and
+  one that can be read is read as before.
+- The process guard refuses `chmod`, `chown`, `chgrp`, `chflags`, `setfacl` and
+  `xattr -w`/`-c` aimed at `.orrery`, its settings file, or `.orrery/local` and
+  what it holds, as it already refused a write there. A permission change
+  anywhere else passes.
+- A guard whose scan of the command comes back empty refuses the command. It
+  passed before, unread.
+
+### Smaller
+
+- `doctor` asks git and jq once where it asked per check.
+- The product's claims checker, which the pre-commit hook runs, takes 0.6 s
+  where it took 1.3, and reads what it skipped: a file holding a NUL byte, and
+  a line that is not UTF-8.
+- For contributors: `tests/lib/kit.sh` ships, the kit the suites stand on. The
+  process guard's mutation pass runs only when what it pins is in the change,
+  as the Bash guard's does; the pre-commit hook, CI, CONTRIBUTING and the pull
+  request template name the files. `hooks/snapshot.test.sh` is a gate.
+
+### Upgrade
+
+Nothing to change in a project that installs the plugin. Restart running
+sessions after updating. The snapshot store appears under `~/.claude/orrery` at
+the first delete-shaped command; add `"snapshots": false` to
+`.orrery/config.json` if you do not want it.
+
+A project that wires the hooks by hand adds the new `hooks/snapshot.sh` entry
+from `hooks/hooks.json`.
+
+A strict project whose settings file had become unreadable was running quiet
+without saying so. It is strict again after this update.
+
+### Going back
+
+Pin 1.0.0. Nothing writes the store then; `~/.claude/orrery/snapshots.git` is an
+ordinary bare git repository and can be read with git or removed by hand.
+
 ## 1.0.0
 
 **Major — 1.0.** The first stable release. Behaviour you can observe changes

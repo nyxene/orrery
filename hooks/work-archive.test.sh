@@ -9,19 +9,12 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 hook="$here/work-archive.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$2], got [$3]"; fi; }
+tmp="$KIT_TMP"
 
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/work-archive-test.XXXXXX")" || exit 1
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
-
-main="$tmp/main"; mkdir -p "$main"
-git -C "$main" init -q -b main
-git -C "$main" config user.email t@example.invalid; git -C "$main" config user.name t
+main="$tmp/main"; kit_repo "$main"
 printf '.orrery/work/\n' > "$main/.gitignore"
 git -C "$main" add .gitignore; git -C "$main" commit -q -m init
 # Two branch starts a month apart, given to git as epoch seconds and named the
@@ -154,5 +147,4 @@ if [ -e "$tmp/git-ran" ]; then bad "12 a command that names no record runs no gi
 else ok "12 a command that names no record runs no git"; fi
 printf 'not json at all .orrery/work' | bash "$hook"; eq "13 an unreadable payload exits 0" "0" "$?"
 
-printf '\n%s checks, %s failing\n' "$((pass + fail))" "$fail"
-[ "$fail" -eq 0 ]
+kit_done

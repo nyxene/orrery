@@ -15,11 +15,14 @@ Skills become available as `orrery:frame`, `orrery:plan`, `orrery:build`,
 `orrery:debt`, `orrery:doctor`, `orrery:feedback`, `orrery:handoff`,
 `orrery:learn`,
 `orrery:sharpen`. Agents (`architect`, `critic`, `auditor`) resolve
-by name. All ten hooks start firing immediately, and by default none of them
+by name. All eleven hooks start firing immediately, and by default none of them
 refuses or asks anything — the one that stops the first compaction of a session
 to ask about unfinished work does so only under `"guards": "strict"`. The one
 that tells each subagent to keep a progress file speaks in either mode: it is
-addressed to the subagent and refuses nothing.
+addressed to the subagent and refuses nothing. The one that copies your working
+tree before a command that looks like a delete prints nothing unless a copy
+fails; `"snapshots": false` switches it off (see the README, "Recovering what a
+command deleted").
 
 Every hook needs **`jq`** on `PATH`. Install it before the plugin or nothing
 will work. Each hook fails in the direction that is safe for what it does: under
@@ -121,6 +124,7 @@ Orrery holds the skills and guards. The project holds its own facts, in
 | `guards` | `"strict"` to let the guards refuse | the Bash, Agent and process guards, the stop before the first compaction, the session-start notices, whether missing deny rules count as broken | Off: nothing is refused and nothing is asked |
 | `outputLanguage` | the terminal conversation's language | Canon §8, `build` | Everything stays English |
 | `progressEvery` | tool calls a subagent may make without writing its progress file before a hook reminds it; `0` for no reminder | `hooks/progress.sh` | 20 |
+| `snapshots` | `false` to stop copying the working tree before a command that looks like a delete | `hooks/snapshot.sh` | On |
 | `areas` | The project's areas, bare values (`skills`, not `area/skills`), at most eight; the loader warns on more | `tracker.sh`, which refuses `--area` with a value not listed | A work item cannot be given an area |
 | `debtPool` | **Retired.** It named the areas whose debt a task had to pay down; no task owes that any more | nothing | Nothing; a file that still declares it is read as before and the key is ignored |
 | `debtLabels` | **Retired**, replaced by `areas`. Read in legacy mode only while `areas` is absent: the areas are `pool` with `area/` stripped, and the chore type's label is `type` | `tracker.sh` | In legacy mode, nothing; once `areas` is declared, it is ignored |

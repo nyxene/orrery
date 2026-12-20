@@ -8,19 +8,12 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 # shellcheck source=hooks/orrery-config.sh
 . "$here/orrery-config.sh"
 
-pass=0 fail=0
-ok()  { pass=$((pass + 1)); printf '\033[32m✓\033[0m %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '\033[31m✗\033[0m %s — %s\n' "$1" "$2"; }
+# The kit: assertions, a temp root, and git fixtures that inherit nothing.
+. "$here/../tests/lib/kit.sh"
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$2], got [$3]"; fi; }
+tmp="$KIT_TMP"
 
-while IFS='=' read -r _var _; do unset "$_var"; done < <(env | grep '^GIT_')
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/orrery-config-test.XXXXXX")" || exit 1
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
-
-main="$tmp/main"; mkdir -p "$main"
-git -C "$main" init -q -b main
-git -C "$main" config user.email t@example.invalid; git -C "$main" config user.name t
+main="$tmp/main"; kit_repo "$main"
 git -C "$main" commit -q --allow-empty -m init
 git -C "$main" worktree add -q -b feat/x "$main/.claude/worktrees/feat-x" 2>/dev/null
 wt="$main/.claude/worktrees/feat-x"
@@ -248,5 +241,59 @@ orrery_records_ignore "$wt"
 eq "47 and the committing tree's own call removes it again" "0|no" "$(excluded)|$(yn orrery_records_ignored "$wt")"
 rm -f "$wt/.orrery/config.json"; : > "$ex"
 
-printf '\n%s checks, %s failing\n' "$((pass + fail))" "$fail"
-[ "$fail" -eq 0 ]
+# --- a settings file whose mode cannot be read is strict -------------------------
+# The owner's ruling: a committed settings file the guards cannot
+# read — no permission, or no grep where there is no jq — is read as strict,
+# since the project may have asked for it. With no file nothing changes.
+q4="$tmp/q4"; kit_repo "$q4"; mkdir -p "$q4/.orrery"
+gitonly="$tmp/gitonly-bin"; mkdir -p "$gitonly"; ln -sf "$(command -v git)" "$gitonly/git"
+mode() { # $1 = PATH for the call, or empty for this one — prints strict or quiet
+  if ( unset ORRERY_GUARDS _oc_strict; [ -z "$1" ] || PATH="$1"; orrery_guards_strict_in "$q4" ); then echo strict; else echo quiet; fi; }
+eq "48 no settings file, no jq and no grep: quiet" "quiet" "$(mode "$gitonly")"
+printf '{"guards":"quiet"}\n' > "$q4/.orrery/config.json"
+eq "49 a readable quiet file is quiet" "quiet" "$(mode "")"
+eq "50 a quiet file with no jq and no grep to read it: strict" "strict" "$(mode "$gitonly")"
+chmod 000 "$q4/.orrery/config.json"
+if [ -r "$q4/.orrery/config.json" ]; then ok "51 skipped: this user reads a file with no permission (root)"
+else eq "51 a quiet file nobody may read: strict" "strict" "$(mode "")"; fi
+chmod 644 "$q4/.orrery/config.json"
+# This machine's file the same, and either file behind a directory that cannot
+# be searched, which would otherwise read as no file. Both readers: the one
+# every guard asks, and orrery_at's, which the process guard asks first.
+mode_at() { if ( unset ORRERY_GUARDS _oc_at; orrery_at "$q4"; orrery_guards_strict_in "$q4" ); then echo strict; else echo quiet; fi; }
+both() { echo "$(mode "")|$(mode_at)"; }
+rm -f "$q4/.orrery/config.json"; mkdir -p "$q4/.orrery/local"
+printf '{"guards":"quiet"}\n' > "$q4/.orrery/local/config.json"
+eq "52 a readable quiet local file is quiet" "quiet|quiet" "$(both)"
+chmod 000 "$q4/.orrery/local/config.json"
+if [ -r "$q4/.orrery/local/config.json" ]; then ok "53 skipped: this user reads a file with no permission (root)"
+else eq "53 a quiet local file nobody may read: strict" "strict|strict" "$(both)"; fi
+chmod 644 "$q4/.orrery/local/config.json"
+chmod 000 "$q4/.orrery/local"
+if [ -x "$q4/.orrery/local" ]; then ok "54 skipped: this user searches a directory with no permission (root)"
+else eq "54 a local directory nobody may search: strict" "strict|strict" "$(both)"; fi
+chmod 755 "$q4/.orrery/local"
+printf '{"guards":"quiet"}\n' > "$q4/.orrery/config.json"
+chmod 000 "$q4/.orrery"
+if [ -x "$q4/.orrery" ]; then ok "55 skipped: this user searches a directory with no permission (root)"
+else eq "55 a .orrery nobody may search: strict" "strict|strict" "$(both)"; fi
+chmod 755 "$q4/.orrery"
+eq "56 both readable again: quiet" "quiet|quiet" "$(both)"
+# A committed file that names guards only inside another key leaves the mode to
+# this machine's file, so that file unread is strict; a committed top-level
+# guards decides the merge whatever this machine's file says.
+printf '{"x":{"guards":"quiet"}}\n' > "$q4/.orrery/config.json"
+chmod 000 "$q4/.orrery/local/config.json"
+if [ -r "$q4/.orrery/local/config.json" ]; then ok "57 skipped: this user reads a file with no permission (root)"
+else
+  eq "57 guards only at depth in the committed file, the local file unread: strict" "strict|strict" "$(both)"
+  eq "57b and orrery_at answers it itself, without the slower reader" "strict" \
+    "$( unset ORRERY_GUARDS _oc_at; orrery_at "$q4"; echo "$_oc_strict" )"
+  printf '{"guards":"quiet"}\n' > "$q4/.orrery/config.json"
+  eq "57a a committed top-level quiet beside an unread local file: quiet" "quiet|quiet" "$(both)"
+fi
+chmod 644 "$q4/.orrery/local/config.json"
+rm -f "$q4/.orrery/config.json"
+eq "58 a quiet local file with no jq and no grep to read it: strict" "strict" "$(mode "$gitonly")"
+
+kit_done
